@@ -1,0 +1,56 @@
+import { z } from "zod";
+import { FEE_TIERS } from "@/lib/constants";
+
+const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
+const isoDate = z.string().regex(ISO_DATE_RE, "Formato de fecha inválido (yyyy-MM-dd)");
+const feeAmount = z.union(
+  FEE_TIERS.map((t) => z.literal(t)) as [z.ZodLiteral<30>, z.ZodLiteral<35>],
+  { error: "La cuota debe ser 30 o 35" }
+);
+
+/** Max rows accepted from one photo / one confirmed import. */
+export const MAX_IMPORT_ROWS = 200;
+
+/** One line read from the photo, as the model returns it (before review). */
+export const extractedRowSchema = z.object({
+  full_name: z.string().max(200),
+  fee_amount: z.number().nullable(),
+  paid_at: z.string().nullable(),
+  raw_text: z.string().max(500),
+  notes: z.string().max(500).nullable(),
+  uncertain: z.boolean(),
+});
+export type ExtractedRow = z.infer<typeof extractedRowSchema>;
+
+export const extractionSchema = z.object({
+  rows: z.array(extractedRowSchema).max(MAX_IMPORT_ROWS),
+});
+
+const createRow = z.object({
+  action: z.literal("create"),
+  full_name: z.string().trim().min(1, "El nombre es obligatorio").max(200),
+  fee_amount: feeAmount,
+  paid_at: isoDate,
+  expires_at: isoDate,
+  notes: z.string().max(500).optional().or(z.literal("")),
+});
+
+const renewRow = z.object({
+  action: z.literal("renew"),
+  member_id: z.number().int().positive(),
+  fee_amount: feeAmount,
+  paid_at: isoDate,
+  expires_at: isoDate,
+});
+
+export const importRowSchema = z
+  .discriminatedUnion("action", [createRow, renewRow])
+  .refine((r) => r.expires_at >= r.paid_at, {
+    message: "La fecha de vencimiento debe ser igual o posterior a la fecha de pago",
+    path: ["expires_at"],
+  });
+export type ImportRow = z.infer<typeof importRowSchema>;
+
+export const importRequestSchema = z.object({
+  rows: z.array(importRowSchema).min(1, "No hay filas que importar").max(MAX_IMPORT_ROWS),
+});

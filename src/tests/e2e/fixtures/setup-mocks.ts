@@ -136,9 +136,44 @@ export async function setupApiMocks(page: Page) {
 }
 
 /**
+ * Photo import: canned model output and import result.
+ * Registered separately so tests can override the extract response.
+ */
+export const mockExtractedRows = [
+  { full_name: "Socio 003", fee_amount: 30, paid_at: today(), raw_text: "Socio 003 30", notes: null, uncertain: false },
+  { full_name: "Laura Nueva", fee_amount: null, paid_at: today(), raw_text: "Laura Nueva ¿?", notes: null, uncertain: true },
+];
+
+export async function setupImportMocks(page: Page, rows: unknown[] = mockExtractedRows) {
+  await page.route("**/api/members/import", async (route) => {
+    const payload = route.request().postDataJSON() as { rows: Array<Record<string, unknown>> };
+    const created = payload.rows
+      .filter((r) => r.action === "create")
+      .map((r, i) => ({ id: 900 + i, ...r, notes: null, created_at: "", updated_at: "" }));
+    const updated = payload.rows
+      .filter((r) => r.action === "renew")
+      .map((r) => ({ ...mockMembers.find((m) => m.id === r.member_id), ...r }));
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ created, updated, skipped: [], failed: [] }),
+    });
+  });
+  await page.route("**/api/members/import/extract", async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ rows }),
+    });
+  });
+}
+
+/**
  * Disable API mocks (use real API)
  */
 export async function disableApiMocks(page: Page) {
+  await page.unroute("**/api/members/import/extract");
+  await page.unroute("**/api/members/import");
   await page.unroute("**/api/members/purge**");
   await page.unroute("**/api/members/**");
   await page.unroute("**/api/members");
