@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { setupApiMocks, setupImportMocks } from "./fixtures/setup-mocks";
+import { mockExtractedRows, setupApiMocks, setupImportMocks } from "./fixtures/setup-mocks";
 
 // 1x1 PNG: enough for the browser to decode and re-encode before upload.
 const PNG = Buffer.from(
@@ -62,5 +62,18 @@ test.describe("Importar pagos desde foto", () => {
     await upload(page);
     await page.getByLabel("Incluir Laura Nueva").uncheck();
     await expect(page.getByRole("button", { name: "Guardar 1" })).toBeEnabled();
+  });
+
+  test("10 € pass lines are shown but never imported", async ({ page }) => {
+    await page.unroute("**/api/members/import/extract");
+    await setupImportMocks(page, [
+      ...mockExtractedRows,
+      { ...mockExtractedRows[1], full_name: "Bono Diez", fee_amount: 10, raw_text: "Bono Diez 10", uncertain: false },
+    ]);
+    await upload(page);
+    const pass = page.getByTestId("import-row").nth(2);
+    await expect(pass).toContainText("no se importa");
+    await expect(pass.getByLabel("Incluir Bono Diez")).toBeDisabled();
+    await expect(pass.getByLabel("Incluir Bono Diez")).not.toBeChecked();
   });
 });

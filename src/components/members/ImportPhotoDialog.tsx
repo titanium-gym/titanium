@@ -5,10 +5,12 @@ import { toast } from "sonner";
 import { AlertTriangle, Camera, CheckCircle2, Loader2 } from "lucide-react";
 import type { Member } from "@/lib/supabase";
 import type { ExtractedRow } from "@/lib/schemas/import";
-import { FEE_TIERS, type FeeTier } from "@/lib/constants";
+import { FEE_TIERS, IGNORED_IMPORT_FEE, type FeeTier } from "@/lib/constants";
+import { todayISO } from "@/lib/utils/date";
 import {
   buildReviewRows,
   rowError,
+  rowWarnings,
   suggestedExpiry,
   toImportPayload,
   type ReviewRow,
@@ -75,6 +77,8 @@ export function ImportPhotoDialog({
   );
 
   const errors = rows.map((r) => (r.include ? rowError(r, rows) : null));
+  const today = todayISO();
+  const warnings = rows.map((r) => rowWarnings(r, membersById, today));
   const included = rows.filter((r) => r.include);
   const invalidCount = errors.filter(Boolean).length;
 
@@ -213,7 +217,7 @@ export function ImportPhotoDialog({
           <DialogTitle>Importar pagos desde una foto</DialogTitle>
           <DialogDescription>
             {step === "review" || step === "saving"
-              ? "Revisa cada línea antes de guardar. Las marcadas en amarillo tienen datos dudosos."
+              ? "Nada se guarda hasta que pulses Guardar. Revisa las filas en amarillo."
               : "Haz una foto de la hoja de pagos, bien iluminada y recta."}
           </DialogDescription>
         </DialogHeader>
@@ -285,6 +289,7 @@ export function ImportPhotoDialog({
                 <tbody>
                   {rows.map((row, i) => {
                     const error = errors[i];
+                    const rowWarns = warnings[i];
                     const candidates = new Set(row.candidateIds);
                     return (
                       <tr
@@ -294,9 +299,11 @@ export function ImportPhotoDialog({
                           "border-t border-border align-top " +
                           (!row.include
                             ? "opacity-50"
-                            : row.uncertain || row.matchKind === "partial"
-                              ? "bg-yellow-500/10"
-                              : "")
+                            : error
+                              ? "bg-destructive/10"
+                              : rowWarns.length > 0
+                                ? "bg-yellow-500/10"
+                                : "")
                         }
                       >
                         <td className="p-2">
@@ -305,7 +312,7 @@ export function ImportPhotoDialog({
                             checked={row.include}
                             onChange={(e) => updateRow(row.key, { include: e.target.checked })}
                             aria-label={`Incluir ${row.full_name}`}
-                            disabled={step === "saving"}
+                            disabled={step === "saving" || row.pass}
                           />
                         </td>
                         <td className="p-2 max-w-48 text-xs text-muted-foreground break-words">
@@ -403,24 +410,35 @@ export function ImportPhotoDialog({
                             disabled={step === "saving"}
                           />
                         </td>
-                        <td className="p-2 text-xs whitespace-nowrap">
-                          {!row.include ? (
+                        <td className="p-2 text-xs min-w-40" data-testid="import-row-status">
+                          {row.pass ? (
+                            <Badge variant="secondary">Bono {IGNORED_IMPORT_FEE} € · no se importa</Badge>
+                          ) : !row.include ? (
                             row.alreadyApplied ? (
                               <Badge variant="secondary">Ya registrado</Badge>
                             ) : (
                               <span className="text-muted-foreground">Excluida</span>
                             )
-                          ) : error ? (
-                            <span className="flex items-center gap-1 text-destructive">
-                              <AlertTriangle className="w-3 h-3" aria-hidden="true" />
-                              {error}
-                            </span>
-                          ) : row.uncertain ? (
-                            <span className="text-yellow-600 dark:text-yellow-400">Dudoso</span>
-                          ) : row.matchKind === "partial" ? (
-                            <span className="text-yellow-600 dark:text-yellow-400">Comprobar socio</span>
                           ) : (
-                            <CheckCircle2 className="w-4 h-4 text-green-600" aria-label="Correcta" />
+                            <div className="flex flex-col gap-1">
+                              <span className="font-medium">
+                                {row.action === "create" ? "Alta nueva" : "Renovación"}
+                              </span>
+                              {error && (
+                                <span className="flex items-center gap-1 text-destructive">
+                                  <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
+                                  {error}
+                                </span>
+                              )}
+                              {rowWarns.map((w) => (
+                                <span key={w} className="text-yellow-600 dark:text-yellow-400">
+                                  {w}
+                                </span>
+                              ))}
+                              {!error && rowWarns.length === 0 && (
+                                <CheckCircle2 className="w-4 h-4 text-green-600" aria-label="Correcta" />
+                              )}
+                            </div>
                           )}
                         </td>
                       </tr>
@@ -432,7 +450,15 @@ export function ImportPhotoDialog({
 
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
               <p className="text-xs text-muted-foreground">
-                {included.length} de {rows.length} filas seleccionadas
+                Se harán{" "}
+                <strong className="text-foreground">
+                  {included.filter((r) => r.action === "renew").length} renovaciones
+                </strong>{" "}
+                y{" "}
+                <strong className="text-foreground">
+                  {included.filter((r) => r.action === "create").length} altas
+                </strong>{" "}
+                ({included.length} de {rows.length} líneas)
                 {invalidCount > 0 && (
                   <span className="text-destructive"> · {invalidCount} con errores</span>
                 )}

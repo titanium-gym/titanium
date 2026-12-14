@@ -1,6 +1,6 @@
 import "server-only";
 import { extractionSchema, type ExtractedRow, MAX_IMPORT_ROWS } from "@/lib/schemas/import";
-import { FEE_TIERS } from "@/lib/constants";
+import { FEE_TIERS, IGNORED_IMPORT_FEE } from "@/lib/constants";
 
 const OPENAI_URL = "https://api.openai.com/v1/responses";
 const DEFAULT_MODEL = "gpt-5.4-mini";
@@ -31,12 +31,11 @@ const RESPONSE_SCHEMA = {
           full_name: { type: "string", description: "Nombre tal como aparece, con mayúsculas iniciales" },
           fee_amount: {
             type: ["integer", "null"],
-            enum: [...FEE_TIERS, null],
-            description: "Cuota pagada en euros; null si no aparece o no es 30 ni 35",
+            description: "Importe pagado en euros tal como aparece; null si no se lee",
           },
           paid_at: {
             type: ["string", "null"],
-            description: "Fecha de pago en formato yyyy-MM-dd; null si no aparece",
+            description: "Fecha de pago convertida a yyyy-MM-dd; null si no se lee",
           },
           raw_text: { type: "string", description: "Texto literal de la línea, sin interpretar" },
           notes: { type: ["string", "null"], description: "Cualquier anotación extra de la línea" },
@@ -57,10 +56,10 @@ const RESPONSE_SCHEMA = {
 function instructions(today: string): string {
   return [
     "Eres un asistente que transcribe notas manuscritas de un gimnasio.",
-    "La imagen contiene una lista de pagos de cuotas de socios: normalmente nombre, cuota (30 o 35 €) y fecha de pago.",
+    "La imagen contiene una lista de pagos de socios. Cada línea tiene nombre y apellidos, fecha e importe.",
+    "Los importes posibles son 30, 35 o 10 (bono). Devuelve el importe tal como aparece.",
     "Devuelve una fila por cada línea que registre un pago. Ignora títulos, totales, sumas y líneas tachadas.",
-    `Hoy es ${today}. Las fechas están en formato día/mes español (d/m o d/m/aa).`,
-    "Si falta el año, usa el año que haga que la fecha sea la más reciente que no sea posterior a hoy.",
+    `Hoy es ${today}. Las fechas están escritas como dd/mm/aaaa (día primero); conviértelas a yyyy-MM-dd.`,
     "No inventes datos: si algo no se lee, pon null y marca uncertain = true.",
     "Marca uncertain = true también si dudas entre dos lecturas de un nombre, una cifra o una fecha.",
   ].join("\n");
@@ -82,7 +81,7 @@ function outputText(body: OpenAIResponse): string {
 
 /** Normalise model output so the review form gets values it can show as-is. */
 function sanitize(row: ExtractedRow): ExtractedRow {
-  const feeOk = (FEE_TIERS as readonly number[]).includes(row.fee_amount ?? NaN);
+  const feeOk = ([...FEE_TIERS, IGNORED_IMPORT_FEE] as number[]).includes(row.fee_amount ?? NaN);
   const dateOk = row.paid_at !== null && /^\d{4}-\d{2}-\d{2}$/.test(row.paid_at);
   return {
     ...row,

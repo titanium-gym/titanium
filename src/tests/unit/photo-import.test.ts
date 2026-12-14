@@ -1,7 +1,13 @@
 // @vitest-environment node
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { findNameMatches, normalizeName } from "@/lib/utils/name-match";
-import { buildReviewRows, rowError, toImportPayload, type MemberRef } from "@/lib/utils/import-review";
+import {
+  buildReviewRows,
+  rowError,
+  rowWarnings,
+  toImportPayload,
+  type MemberRef,
+} from "@/lib/utils/import-review";
 import type { ExtractedRow } from "@/lib/schemas/import";
 
 vi.mock("server-only", () => ({}));
@@ -14,6 +20,8 @@ const members: MemberRef[] = [
   { id: 2, full_name: "Ana Martín", fee_amount: 35, paid_at: "2026-10-01", expires_at: "2026-11-01" },
   { id: 3, full_name: "Ana Martínez Ruiz", fee_amount: 30, paid_at: "2026-11-20", expires_at: "2026-12-20" },
 ];
+
+const byId = new Map(members.map((m) => [m.id, m]));
 
 const extracted = (over: Partial<ExtractedRow>): ExtractedRow => ({
   full_name: "",
@@ -76,6 +84,43 @@ describe("buildReviewRows", () => {
       members
     );
     expect(row).toMatchObject({ alreadyApplied: true, include: false });
+  });
+
+  it("treats a similar but not exact name as a new member, with a warning", () => {
+    const [row] = buildReviewRows([extracted({ full_name: "Jose Garcia" })], members);
+    expect(row).toMatchObject({ action: "create", member_id: null, candidateIds: [1] });
+    expect(rowWarnings(row, byId, "2026-12-05")).toEqual(["Parecido a: José García López"]);
+  });
+
+  it("leaves homonyms for the reviewer to pick", () => {
+    const twins = [...members, { ...members[1], id: 9 }];
+    const rows = buildReviewRows([extracted({ full_name: "Ana Martín" })], twins);
+    expect(rows[0]).toMatchObject({ action: "renew", member_id: null });
+    expect(rowError(rows[0], rows)).toBe("Elige el socio");
+  });
+
+  it("never imports 10 € pass lines", () => {
+    const rows = buildReviewRows([extracted({ full_name: "Pedro Sánchez", fee_amount: 10 })], members);
+    expect(rows[0]).toMatchObject({ pass: true, include: false });
+    expect(() => toImportPayload(rows)).not.toThrow();
+    expect(toImportPayload(rows)).toEqual([]);
+  });
+
+  it("warns about fee changes, recent payments and odd dates", () => {
+    const [feeChange] = buildReviewRows([extracted({ full_name: "Ana Martín", fee_amount: 30 })], members);
+    expect(rowWarnings(feeChange, byId, "2026-12-05")).toEqual(["Cuota cambia 35 → 30 €"]);
+
+    const [recent] = buildReviewRows(
+      [extracted({ full_name: "José García López", paid_at: "2026-11-15" })],
+      members
+    );
+    expect(rowWarnings(recent, byId, "2026-12-05")).toEqual(["Pago reciente el 02/11/2026"]);
+
+    const [future] = buildReviewRows([extracted({ full_name: "Nuevo Uno", paid_at: "2026-12-20" })], members);
+    expect(rowWarnings(future, byId, "2026-12-05")).toEqual(["Fecha futura"]);
+
+    const [old] = buildReviewRows([extracted({ full_name: "Nuevo Dos", paid_at: "2026-09-01" })], members);
+    expect(rowWarnings(old, byId, "2026-12-05")).toEqual(["Fecha antigua"]);
   });
 
   it("flags rows that need a decision", () => {
@@ -151,6 +196,7 @@ describe("POST /api/members/import/extract", () => {
     const rows = [
       { full_name: " Ana Martín ", fee_amount: 35, paid_at: "2026-12-05", raw_text: "Ana 35 5/12", notes: "", uncertain: false },
       { full_name: "Pepe", fee_amount: 40, paid_at: "5 dic", raw_text: "Pepe 40", notes: null, uncertain: false },
+      { full_name: "Bono Uno", fee_amount: 10, paid_at: "2026-12-05", raw_text: "Bono Uno 10", notes: null, uncertain: false },
     ];
     fetchMock.mockResolvedValue(
       new Response(
@@ -167,6 +213,7 @@ describe("POST /api/members/import/extract", () => {
     expect(body.rows).toEqual([
       { full_name: "Ana Martín", fee_amount: 35, paid_at: "2026-12-05", raw_text: "Ana 35 5/12", notes: null, uncertain: false },
       { full_name: "Pepe", fee_amount: null, paid_at: null, raw_text: "Pepe 40", notes: null, uncertain: true },
+      { full_name: "Bono Uno", fee_amount: 10, paid_at: "2026-12-05", raw_text: "Bono Uno 10", notes: null, uncertain: false },
     ]);
 
     const [url, init] = fetchMock.mock.calls[0];

@@ -1,8 +1,9 @@
 import type { ExtractedRow, ImportRow } from "@/lib/schemas/import";
 import { importRowSchema } from "@/lib/schemas/import";
-import type { FeeTier } from "@/lib/constants";
-import { nextMonthSameDay, renewalExpiry } from "@/lib/utils/date";
-import { findNameMatches, type MatchKind } from "@/lib/utils/name-match";
+import { IGNORED_IMPORT_FEE, type FeeTier } from "@/lib/constants";
+import { differenceInDays, parseISO } from "date-fns";
+import { formatDate, nextMonthSameDay, renewalExpiry } from "@/lib/utils/date";
+import { findNameMatches } from "@/lib/utils/name-match";
 
 export interface MemberRef {
   id: number;
@@ -29,10 +30,16 @@ export interface ReviewRow {
   uncertain: boolean;
   /** Members the name may refer to, best first. */
   candidateIds: number[];
-  matchKind: MatchKind | null;
   /** This payment is already recorded for the member (photo imported twice). */
   alreadyApplied: boolean;
+  /** 10 € pass line: shown, never imported. */
+  pass: boolean;
 }
+
+/** A payment this close to the member's last one is probably the same payment. */
+const RECENT_PAYMENT_DAYS = 20;
+/** Notes are photographed weekly; older dates are likely misread. */
+const OLD_DATE_DAYS = 45;
 
 function asFee(value: number | null | undefined): FeeTier | null {
   return value === 30 || value === 35 ? value : null;
@@ -57,16 +64,18 @@ export function buildReviewRows(extracted: ExtractedRow[], members: readonly Mem
   return extracted.map((row, key) => {
     const matches = findNameMatches(row.full_name, members);
     const exact = matches.filter((m) => m.kind === "exact");
-    // Only a single unambiguous candidate is preselected.
-    const chosen = exact.length === 1 ? exact[0] : matches.length === 1 ? matches[0] : undefined;
-    const action: ReviewAction = matches.length > 0 ? "renew" : "create";
+    // Only the name exactly as registered means renewal; a similar one is a
+    // new member, flagged so a misspelling does not slip through.
+    const action: ReviewAction = exact.length > 0 ? "renew" : "create";
+    const chosen = exact.length === 1 ? exact[0] : undefined;
     const member = chosen?.member;
     const paidAt = row.paid_at ?? "";
     const alreadyApplied = Boolean(member && paidAt && member.paid_at === paidAt);
+    const pass = row.fee_amount === IGNORED_IMPORT_FEE;
 
     return {
       key,
-      include: !alreadyApplied,
+      include: !alreadyApplied && !pass,
       action,
       member_id: member?.id ?? null,
       full_name: row.full_name,
@@ -77,10 +86,41 @@ export function buildReviewRows(extracted: ExtractedRow[], members: readonly Mem
       raw_text: row.raw_text,
       uncertain: row.uncertain,
       candidateIds: matches.map((m) => m.member.id),
-      matchKind: chosen?.kind ?? null,
       alreadyApplied,
+      pass,
     };
   });
+}
+
+/** Things the reviewer should double-check; none of them blocks saving. */
+export function rowWarnings(
+  row: ReviewRow,
+  membersById: ReadonlyMap<number, MemberRef>,
+  today: string
+): string[] {
+  const warnings: string[] = [];
+  if (row.uncertain) warnings.push("Lectura dudosa");
+
+  if (row.action === "create" && row.candidateIds.length > 0) {
+    const names = row.candidateIds.map((id) => membersById.get(id)?.full_name).filter(Boolean);
+    warnings.push(`Parecido a: ${names.join(", ")}`);
+  }
+
+  const member = row.action === "renew" && row.member_id !== null ? membersById.get(row.member_id) : undefined;
+  if (member && row.fee_amount !== null && member.fee_amount !== row.fee_amount) {
+    warnings.push(`Cuota cambia ${member.fee_amount} → ${row.fee_amount} €`);
+  }
+  if (member && row.paid_at && member.paid_at !== row.paid_at) {
+    const gap = Math.abs(differenceInDays(parseISO(row.paid_at), parseISO(member.paid_at)));
+    if (gap < RECENT_PAYMENT_DAYS) warnings.push(`Pago reciente el ${formatDate(member.paid_at)}`);
+  }
+
+  if (row.paid_at) {
+    const age = differenceInDays(parseISO(today), parseISO(row.paid_at));
+    if (age < 0) warnings.push("Fecha futura");
+    else if (age > OLD_DATE_DAYS) warnings.push("Fecha antigua");
+  }
+  return warnings;
 }
 
 export function toImportRow(row: ReviewRow): unknown {
