@@ -18,7 +18,7 @@ vi.mock("@/lib/require-auth", () => ({
 const members: MemberRef[] = [
   { id: 1, full_name: "José García López", fee_amount: 30, paid_at: "2026-11-02", expires_at: "2026-12-02" },
   { id: 2, full_name: "Ana Martín", fee_amount: 35, paid_at: "2026-10-01", expires_at: "2026-11-01" },
-  { id: 3, full_name: "Ana Martínez Ruiz", fee_amount: 30, paid_at: "2026-11-20", expires_at: "2026-12-20" },
+  { id: 3, full_name: "Ana Martínez Ruiz", fee_amount: 30, paid_at: "2026-11-10", expires_at: "2026-12-10" },
 ];
 
 const byId = new Map(members.map((m) => [m.id, m]));
@@ -70,7 +70,8 @@ describe("buildReviewRows", () => {
 
   it("keeps prepaid time when the member had not expired yet", () => {
     const [row] = buildReviewRows([extracted({ full_name: "Ana Martínez Ruiz" })], members);
-    expect(row.expires_at).toBe("2027-01-20");
+    // Pays on 5/12 for an expiry on 10/12: keeps the 5 days left.
+    expect(row).toMatchObject({ action: "renew", expires_at: "2027-01-10" });
   });
 
   it("creates unknown members", () => {
@@ -114,13 +115,27 @@ describe("buildReviewRows", () => {
       [extracted({ full_name: "José García López", paid_at: "2026-11-15" })],
       members
     );
-    expect(rowWarnings(recent, byId, "2026-12-05")).toEqual(["Pago reciente el 02/11/2026"]);
+    expect(rowWarnings(recent, byId, "2026-12-05")).toEqual(["Corrige el pago del 02/11/2026"]);
 
     const [future] = buildReviewRows([extracted({ full_name: "Nuevo Uno", paid_at: "2026-12-20" })], members);
     expect(rowWarnings(future, byId, "2026-12-05")).toEqual(["Fecha futura"]);
 
     const [old] = buildReviewRows([extracted({ full_name: "Nuevo Dos", paid_at: "2026-09-01" })], members);
     expect(rowWarnings(old, byId, "2026-12-05")).toEqual(["Fecha antigua"]);
+  });
+
+  it("treats the same payment recorded days later as a correction (3/12 → 5/12 expires 5/1)", () => {
+    const manual = [{ id: 5, full_name: "Luis Pérez", fee_amount: 30, paid_at: "2026-12-03", expires_at: "2027-01-03" }];
+    const rows = buildReviewRows([extracted({ full_name: "Luis Pérez", paid_at: "2026-12-05" })], manual);
+    expect(rows[0]).toMatchObject({ action: "correct", member_id: 5, expires_at: "2027-01-05" });
+    expect(toImportPayload(rows)[0]).toMatchObject({ action: "renew", correction: true });
+  });
+
+  it("a correction keeps prepaid days already carried by the expiry", () => {
+    // Paid 3/12 while still valid until 10/12 → expiry 10/1, not derived from the date.
+    const manual = [{ id: 5, full_name: "Luis Pérez", fee_amount: 30, paid_at: "2026-12-03", expires_at: "2027-01-10" }];
+    const [row] = buildReviewRows([extracted({ full_name: "Luis Pérez", paid_at: "2026-12-05" })], manual);
+    expect(row).toMatchObject({ action: "correct", expires_at: "2027-01-10" });
   });
 
   it("flags rows that need a decision", () => {
@@ -145,7 +160,14 @@ describe("buildReviewRows", () => {
       members
     );
     expect(toImportPayload(rows)).toEqual([
-      { action: "renew", member_id: 2, fee_amount: 30, paid_at: "2026-12-05", expires_at: "2027-01-05" },
+      {
+        action: "renew",
+        member_id: 2,
+        correction: false,
+        fee_amount: 30,
+        paid_at: "2026-12-05",
+        expires_at: "2027-01-05",
+      },
       {
         action: "create",
         full_name: "Pedro Sánchez",
@@ -234,11 +256,13 @@ describe("POST /api/members/import/extract", () => {
 describe("POST /api/members/import", () => {
   const inserted: unknown[] = [];
   const updates: unknown[] = [];
+  const paymentUpdates: unknown[] = [];
   let current: Array<{ id: number; paid_at: string; expires_at: string }> = [];
 
   beforeEach(() => {
     inserted.length = 0;
     updates.length = 0;
+    paymentUpdates.length = 0;
     current = [{ id: 2, paid_at: "2026-10-01", expires_at: "2026-11-01" }];
     vi.doMock("@/lib/supabase", () => ({
       getSupabaseClient: () => ({
@@ -260,9 +284,12 @@ describe("POST /api/members/import", () => {
             in: async () => ({ data: current, error: null }),
             update: (v: Record<string, unknown>) => {
               pendingUpdate = v;
-              updates.push(v);
+              (table === "payments" ? paymentUpdates : updates).push(v);
               return b;
             },
+            order: () => b,
+            limit: () => b,
+            maybeSingle: async () => ({ data: { id: 42 }, error: null }),
             eq: (_c: string, v: number) => {
               id = v;
               return b;
@@ -305,6 +332,15 @@ describe("POST /api/members/import", () => {
       rows: unknown[];
     };
     expect(payments.rows).toHaveLength(2);
+  });
+
+  it("a correction amends the last payment instead of adding one", async () => {
+    const res = await post([{ ...renew, correction: true }]);
+    expect(res.status).toBe(200);
+    expect(paymentUpdates).toEqual([
+      { member_id: 2, fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" },
+    ]);
+    expect(inserted).toHaveLength(0);
   });
 
   it("skips a renewal already applied", async () => {

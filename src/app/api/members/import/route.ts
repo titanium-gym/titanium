@@ -41,6 +41,8 @@ export async function POST(req: Request) {
   const supabase = getSupabaseClient();
   const created: Member[] = [];
   const updated: Member[] = [];
+  // member id -> paid_at of the payment row a correction amends
+  const corrections = new Map<number, string>();
   const skipped: number[] = [];
   const failed: number[] = [];
 
@@ -79,7 +81,10 @@ export async function POST(req: Request) {
         // Already applied (e.g. the same photo imported twice): no second payment.
         else if (member.paid_at === r.row.paid_at && member.expires_at === r.row.expires_at)
           skipped.push(r.index);
-        else pending.push(r);
+        else {
+          if (r.row.correction) corrections.set(r.row.member_id, member.paid_at);
+          pending.push(r);
+        }
       }
 
       const results = await Promise.all(
@@ -100,16 +105,34 @@ export async function POST(req: Request) {
   }
 
   // Payment history (best-effort, as in the other routes that set paid_at).
+  // A correction amends the payment it fixes, as PUT /api/members/[id] does.
+  const toPayment = (m: Member) => ({
+    member_id: m.id,
+    fee_amount: m.fee_amount,
+    paid_at: m.paid_at,
+    expires_at: m.expires_at,
+  });
   const paid = [...created, ...updated];
-  if (paid.length > 0) {
-    await supabase.from("payments").insert(
-      paid.map((m) => ({
-        member_id: m.id,
-        fee_amount: m.fee_amount,
-        paid_at: m.paid_at,
-        expires_at: m.expires_at,
-      }))
-    );
+  const newPayments: Member[] = [];
+  for (const m of paid) {
+    const previousPaidAt = corrections.get(m.id);
+    if (previousPaidAt === undefined) {
+      newPayments.push(m);
+      continue;
+    }
+    const { data: amended } = await supabase
+      .from("payments")
+      .select("id")
+      .eq("member_id", m.id)
+      .eq("paid_at", previousPaidAt)
+      .order("id", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (amended) await supabase.from("payments").update(toPayment(m)).eq("id", amended.id);
+    else newPayments.push(m);
+  }
+  if (newPayments.length > 0) {
+    await supabase.from("payments").insert(newPayments.map(toPayment));
   }
 
   if (failed.length > 0 && paid.length === 0 && skipped.length === 0) {

@@ -38,6 +38,8 @@ const createRow = z.object({
 const renewRow = z.object({
   action: z.literal("renew"),
   member_id: z.number().int().positive(),
+  /** Amends the member's last payment (same payment recorded twice) instead of adding one. */
+  correction: z.boolean().default(false),
   fee_amount: feeAmount,
   paid_at: isoDate,
   expires_at: isoDate,

@@ -33,6 +33,29 @@ export function renewalExpiry(expiresAt: string, today: string = todayISO()): st
 type PaymentDates = { paid_at: string; expires_at: string };
 
 /**
+ * An imported payment this close to the member's last one is the same payment
+ * recorded twice (e.g. by hand on the 3rd, in the notes on the 5th), not a
+ * second month: it corrects that payment instead of renewing again.
+ */
+export const IMPORT_CORRECTION_DAYS = 20;
+
+export function isImportCorrection(lastPaidAt: string, paidAt: string): boolean {
+  if (lastPaidAt === paidAt) return false;
+  return Math.abs(differenceInDays(parseISO(paidAt), parseISO(lastPaidAt))) < IMPORT_CORRECTION_DAYS;
+}
+
+/**
+ * Expiry after correcting the date of the member's last payment: a plain
+ * expiry (paid + 1 month) moves with the date; one that carried prepaid days
+ * did not come from the paid date, so it is kept.
+ */
+export function correctionExpiry(member: PaymentDates, paidAt: string): string {
+  return member.expires_at === nextMonthSameDay(member.paid_at)
+    ? nextMonthSameDay(paidAt)
+    : member.expires_at;
+}
+
+/**
  * A changed paid_at fixes a mistyped date, rather than recording a renewal, when
  * the date barely moves and the expiry does not gain a month. Anything else
  * counts as a new payment, so a real renewal is never overwritten.

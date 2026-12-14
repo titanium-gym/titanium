@@ -11,6 +11,7 @@ import {
   buildReviewRows,
   rowError,
   rowWarnings,
+  type ReviewAction,
   suggestedExpiry,
   toImportPayload,
   type ReviewRow,
@@ -27,6 +28,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+
+const ACTION_LABEL: Record<ReviewAction, string> = {
+  create: "Alta nueva",
+  renew: "Renovación",
+  correct: "Corrección de pago",
+};
 
 const MAX_SIDE = 2048;
 const JPEG_QUALITY = 0.85;
@@ -79,6 +86,7 @@ export function ImportPhotoDialog({
   const errors = rows.map((r) => (r.include ? rowError(r, rows) : null));
   const today = todayISO();
   const warnings = rows.map((r) => rowWarnings(r, membersById, today));
+  const count = (action: ReviewAction) => included.filter((r) => r.action === action).length;
   const included = rows.filter((r) => r.include);
   const invalidCount = errors.filter(Boolean).length;
 
@@ -329,6 +337,7 @@ export function ImportPhotoDialog({
                             disabled={step === "saving"}
                           >
                             <NativeSelectOption value="renew">Renovar</NativeSelectOption>
+                            <NativeSelectOption value="correct">Corregir pago</NativeSelectOption>
                             <NativeSelectOption value="create">Alta</NativeSelectOption>
                           </NativeSelect>
                         </td>
@@ -422,7 +431,7 @@ export function ImportPhotoDialog({
                           ) : (
                             <div className="flex flex-col gap-1">
                               <span className="font-medium">
-                                {row.action === "create" ? "Alta nueva" : "Renovación"}
+                                {ACTION_LABEL[row.action]}
                               </span>
                               {error && (
                                 <span className="flex items-center gap-1 text-destructive">
@@ -451,13 +460,13 @@ export function ImportPhotoDialog({
             <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
               <p className="text-xs text-muted-foreground">
                 Se harán{" "}
-                <strong className="text-foreground">
-                  {included.filter((r) => r.action === "renew").length} renovaciones
-                </strong>{" "}
-                y{" "}
-                <strong className="text-foreground">
-                  {included.filter((r) => r.action === "create").length} altas
-                </strong>{" "}
+                <strong className="text-foreground">{count("renew")} renovaciones</strong>,{" "}
+                <strong className="text-foreground">{count("create")} altas</strong>
+                {count("correct") > 0 && (
+                  <>
+                    {" "}y <strong className="text-foreground">{count("correct")} correcciones</strong>
+                  </>
+                )}{" "}
                 ({included.length} de {rows.length} líneas)
                 {invalidCount > 0 && (
                   <span className="text-destructive"> · {invalidCount} con errores</span>
