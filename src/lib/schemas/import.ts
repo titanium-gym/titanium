@@ -53,6 +53,11 @@ export const importRowSchema = z
   .refine((r) => r.expires_at >= r.paid_at, {
     message: "La fecha de vencimiento debe ser igual o posterior a la fecha de pago",
     path: ["expires_at"],
+  })
+  // A renewal never moves the last payment back; only a correction changes it to an earlier date.
+  .refine((r) => r.action !== "renew" || r.correction || r.paid_at > r.seen.paid_at, {
+    message: "Una renovación debe ser posterior al último pago",
+    path: ["paid_at"],
   });
 export type ImportRow = z.infer<typeof importRowSchema>;
 

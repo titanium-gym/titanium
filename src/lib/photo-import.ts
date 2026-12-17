@@ -6,7 +6,8 @@ import { FEE_TIERS, IGNORED_IMPORT_FEE } from "@/lib/constants";
 const DEFAULT_MODEL = "claude-opus-5-5";
 // Server-side refusal fallback is only sent for models known to accept it.
 const MODELS_WITH_FALLBACK = new Set(["claude-opus-5-5"]);
-const REQUEST_TIMEOUT_MS = 100_000;
+// Two attempts (maxRetries: 1) must fit in the route's maxDuration of 300 s.
+const REQUEST_TIMEOUT_MS = 140_000;
 const MAX_TOKENS = 16_000;
 
 export class PhotoImportError extends Error {
@@ -157,7 +158,10 @@ export async function extractRowsFromImage(
     throw new PhotoImportError("No se pudo interpretar la foto", 502);
   }
 
+  // After a refusal fallback, only the content after the last switch point is the answer.
+  const lastSwitch = message.content.map((b) => b.type).lastIndexOf("fallback");
   const text = message.content
+    .slice(lastSwitch + 1)
     .flatMap((block) => (block.type === "text" ? [block.text] : []))
     .join("");
   let parsed: unknown;

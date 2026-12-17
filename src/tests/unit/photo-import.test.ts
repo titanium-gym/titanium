@@ -99,6 +99,41 @@ describe("evaluateRow", () => {
     expect(evalOne({ full_name: "Luis Pérez" }, manual)).toMatchObject({ outcome: "correct", expires_at: "2027-01-10" });
   });
 
+  it("an earlier close date is always a correction, never a second payment", () => {
+    const manual = [{ id: 5, full_name: "Luis Pérez", fee_amount: 30, paid_at: "2026-12-07", expires_at: "2027-01-07" }];
+    for (const newPayment of [false, true]) {
+      expect(evalOne({ full_name: "Luis Pérez" }, manual, { newPayment })).toMatchObject({
+        outcome: "correct",
+        canBeNewPayment: false,
+        expires_at: "2027-01-05",
+      });
+    }
+  });
+
+  it("refuses a date well before the last payment: it would add a month twice", () => {
+    const manual = [{ id: 5, full_name: "Luis Pérez", fee_amount: 30, paid_at: "2026-12-04", expires_at: "2027-01-04" }];
+    const e = evalOne({ full_name: "Luis Pérez", paid_at: "2026-11-02" }, manual);
+    expect(e.outcome).toBe("error");
+    expect(e.errors).toEqual(["Fecha anterior al último pago (04/12/2026): desmárcala o corrígela"]);
+  });
+
+  it("lists at most three similar names", () => {
+    const many = ["Ana López", "Ana Lorenzo", "Ana Losada", "Ana Lozano", "Ana Luque"].map((full_name, i) => ({
+      id: 10 + i, full_name, fee_amount: 30, paid_at: "2026-10-01", expires_at: "2026-11-01",
+    }));
+    expect(evalOne({ full_name: "Ana L" }, many).warnings).toEqual([
+      "Parecido a: Ana López, Ana Lorenzo, Ana Losada y 2 más",
+    ]);
+  });
+
+  it("an already recorded payment notes a different fee", () => {
+    const manual = [{ id: 5, full_name: "Luis Pérez", fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" }];
+    expect(evalOne({ full_name: "Luis Pérez" }, manual)).toMatchObject({
+      outcome: "applied",
+      warnings: ["Ya registrado con cuota de 35 €"],
+    });
+  });
+
   it("lets the reviewer mark it as a second payment", () => {
     const manual = [{ id: 5, full_name: "Luis Pérez", fee_amount: 30, paid_at: "2026-12-03", expires_at: "2027-01-03" }];
     expect(evalOne({ full_name: "Luis Pérez" }, manual, { newPayment: true })).toMatchObject({
@@ -267,6 +302,31 @@ describe("POST /api/members/import/extract", () => {
     const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
     expect(sent.model).toBe("claude-haiku-5-5");
     expect(sent.fallbacks).toBeUndefined();
+  });
+
+  it("reads only the answer after a refusal fallback", async () => {
+    const rows = [{ full_name: "Ana", fee_amount: 30, paid_at: "2026-12-05", raw_text: "Ana 30", notes: null, uncertain: false }];
+    fetchMock.mockResolvedValue(
+      new Response(
+        JSON.stringify({
+          id: "msg_test",
+          type: "message",
+          role: "assistant",
+          model: "claude-opus-4-8",
+          content: [
+            { type: "text", text: '{"rows": [' },
+            { type: "fallback", from: { model: "claude-opus-5-5" }, to: { model: "claude-opus-4-8" }, trigger: { type: "refusal" } },
+            { type: "text", text: JSON.stringify({ rows }) },
+          ],
+          stop_reason: "end_turn",
+          usage: { input_tokens: 1, output_tokens: 1 },
+        }),
+        { status: 200, headers: json }
+      )
+    );
+    const res = await post(jpeg());
+    expect(res.status).toBe(200);
+    expect((await res.json()).rows).toHaveLength(1);
   });
 
   it("rejects a refused or truncated reply", async () => {
@@ -459,6 +519,24 @@ describe("POST /api/members/import", () => {
   it("rejects the same member or the same new name twice", async () => {
     expect((await post([renew, renew])).status).toBe(400);
     expect((await post([create, { ...create, full_name: "pedro  sanchez" }])).status).toBe(400);
+  });
+
+  it("importing the same rows again changes nothing", async () => {
+    const rows = [create, renew, correct];
+    expect((await post(rows)).status).toBe(200);
+    const snapshot = JSON.stringify(db);
+    const res = await post(rows);
+    expect(res.status).toBe(207);
+    const body = await res.json();
+    expect(body.skipped).toEqual([1, 2]);
+    expect(body.conflicts).toEqual([expect.objectContaining({ index: 0, reason: "exists" })]);
+    expect(JSON.stringify(db)).toBe(snapshot);
+  });
+
+  it("rejects a renewal dated before the last payment unless it is a correction", async () => {
+    const earlier = { ...renew, paid_at: "2026-09-20", expires_at: "2026-12-01" };
+    expect((await post([earlier])).status).toBe(400);
+    expect((await post([{ ...earlier, correction: true }])).status).toBe(200);
   });
 
   it("rejects invalid rows and renewals without the reviewed state", async () => {

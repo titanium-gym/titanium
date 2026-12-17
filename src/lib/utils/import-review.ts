@@ -63,6 +63,8 @@ export interface Evaluation {
 
 /** Notes are photographed weekly; older dates are likely misread. */
 const OLD_DATE_DAYS = 45;
+/** Similar names listed in the warning; more would not fit on a phone line. */
+const SIMILAR_SHOWN = 3;
 
 function asAmount(value: number | null | undefined): ReviewAmount | null {
   return (REVIEW_AMOUNTS as readonly number[]).includes(value ?? NaN) ? (value as ReviewAmount) : null;
@@ -127,11 +129,16 @@ export function evaluateRow(
 
   if (!member) {
     const similar = matches.filter((m) => m.kind === "partial").map((m) => m.member.full_name);
-    if (similar.length > 0) warnings.push(`Parecido a: ${similar.join(", ")}`);
+    if (similar.length > 0) {
+      const shown = similar.slice(0, SIMILAR_SHOWN).join(", ");
+      const more = similar.length - SIMILAR_SHOWN;
+      warnings.push(`Parecido a: ${shown}${more > 0 ? ` y ${more} más` : ""}`);
+    }
     return { ...base, outcome: "create", expires_at: nextMonthSameDay(row.paid_at) };
   }
 
   if (member.paid_at === row.paid_at) {
+    if (member.fee_amount !== row.amount) warnings.push(`Ya registrado con cuota de ${member.fee_amount} €`);
     return { ...base, outcome: "applied", expires_at: member.expires_at };
   }
 
@@ -139,14 +146,21 @@ export function evaluateRow(
     warnings.push(`Cuota cambia ${member.fee_amount} → ${row.amount} €`);
   }
   const close = isImportCorrection(member.paid_at, row.paid_at);
-  if (close && !row.newPayment) {
+  // Only a later date can be a second payment: an earlier one would move paid_at back.
+  const later = row.paid_at > member.paid_at;
+  if (close && !(later && row.newPayment)) {
     warnings.push(`Corrige el pago del ${formatDate(member.paid_at)}`);
     return {
       ...base,
       outcome: "correct",
-      canBeNewPayment: true,
+      canBeNewPayment: later,
       expires_at: correctionExpiry(member, row.paid_at),
     };
+  }
+  if (!later) {
+    // Probably already recorded in the history; renewing would add another month.
+    errors.push(`Fecha anterior al último pago (${formatDate(member.paid_at)}): desmárcala o corrígela`);
+    return { ...base, outcome: "error" };
   }
   if (close) warnings.push(`Segundo pago desde el ${formatDate(member.paid_at)}`);
   return {

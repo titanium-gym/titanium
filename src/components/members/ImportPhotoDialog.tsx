@@ -206,7 +206,7 @@ export function ImportPhotoDialog({
       });
       const body = (await res.json().catch(() => ({}))) as Partial<ImportResult> & { error?: string };
       if (!res.ok && res.status !== 207) {
-        toast.error(typeof body.error === "string" ? body.error : "Error al importar");
+        setNotice(`${typeof body.error === "string" ? body.error : "Error al importar"}. No se ha guardado nada.`);
         setStep("review");
         return;
       }
@@ -246,7 +246,8 @@ export function ImportPhotoDialog({
       setOpen(false);
       reset();
     } catch {
-      toast.error("Error de conexión");
+      // Retrying is safe: the server skips renewals already applied and refuses existing names.
+      setNotice("Error de conexión. Vuelve a pulsar Importar: lo que ya se hubiera guardado no se duplica.");
       setStep("review");
     }
   }
@@ -320,7 +321,7 @@ export function ImportPhotoDialog({
                   </>
                 )}
               </Button>
-              {step === "reading" && <p className="text-xs text-muted-foreground">Puede tardar hasta un minuto.</p>}
+              {step === "reading" && <p className="text-xs text-muted-foreground">Puede tardar uno o dos minutos.</p>}
             </div>
           </>
         ) : (
