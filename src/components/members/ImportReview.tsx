@@ -98,6 +98,16 @@ function Notes({ evaluation, state }: { evaluation: Evaluation; state: RowState 
   );
 }
 
+/** The reader's own remark on the line, shown whatever the check says. */
+function ReaderNote({ row }: { row: ReviewRow }) {
+  if (!row.note) return null;
+  return (
+    <p className="mt-1 text-xs text-muted-foreground" data-testid="import-row-note">
+      Nota de lectura: {row.note}
+    </p>
+  );
+}
+
 function AmountSelect({ row, disabled, onChange, className }: { row: ReviewRow; disabled: boolean; onChange: ReviewViewProps["onChange"]; className?: string }) {
   return (
     <NativeSelect
@@ -253,6 +263,7 @@ export function ReviewList({ rows, evaluations, dirty, visible, disabled, onChan
                 </div>
                 <RowExtras row={row} evaluation={e} disabled={disabled} onChange={onChange} />
                 <Notes evaluation={e} state={state} />
+                <ReaderNote row={row} />
                 {state !== "stale" && e.expires_at && !s.muted && (
                   <p className="mt-1 text-xs text-muted-foreground">Vencimiento: {formatDate(e.expires_at)}</p>
                 )}
@@ -302,6 +313,7 @@ export function ReviewTable({ rows, evaluations, dirty, visible, disabled, onCha
                 />
                 <RowExtras row={row} evaluation={e} disabled={disabled} onChange={onChange} />
                 <Notes evaluation={e} state={state} />
+                <ReaderNote row={row} />
               </td>
               <td className={cell}>
                 <Input

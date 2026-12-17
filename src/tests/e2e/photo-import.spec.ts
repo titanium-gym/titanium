@@ -33,6 +33,7 @@ test.describe("Photo import · desktop", () => {
     await expect(state(rows.nth(0))).toHaveAttribute("data-state", "renew");
     await expect(state(rows.nth(1))).toHaveAttribute("data-state", "error");
     await expect(rows.nth(1)).toContainText("Falta el importe");
+    await expect(rows.nth(1).getByTestId("import-row-note")).toHaveText("Nota de lectura: Importe tachado e ilegible");
     await expect(page.getByRole("button", { name: /^Importar \d/ })).toBeDisabled();
   });
 

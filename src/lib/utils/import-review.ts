@@ -31,6 +31,8 @@ export interface ReviewRow {
   paid_at: string;
   amount: ReviewAmount | null;
   raw_text: string;
+  /** What the reader noted about the line (ditto marks, corrections…), in Spanish. */
+  note: string | null;
   /** The model was unsure of something in this line. */
   uncertain: boolean;
   /** Picked by the reviewer when several members share the exact name. */
@@ -78,6 +80,7 @@ export function toReviewRows(extracted: ExtractedRow[]): ReviewRow[] {
     paid_at: row.paid_at ?? "",
     amount: asAmount(row.fee_amount),
     raw_text: row.raw_text,
+    note: row.notes,
     uncertain: row.uncertain,
     member_id: null,
     newPayment: false,
