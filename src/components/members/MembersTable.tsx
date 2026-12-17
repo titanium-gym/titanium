@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { CreateMemberDialog } from "./CreateMemberDialog";
+import { ImportPhotoDialog } from "./ImportPhotoDialog";
 import { EditMemberDialog } from "./EditMemberDialog";
 import { DeleteMemberDialog } from "./DeleteMemberDialog";
 import { StatsCards } from "./StatsCards";
@@ -305,6 +306,11 @@ export function MembersTable({
     setMembers((prev) => [...prev, member]);
     setPage(1);
   };
+  const handleImported = (created: Member[], updated: Member[]) => {
+    const byId = new Map(updated.map((m) => [m.id, m]));
+    setMembers((prev) => [...prev.map((m) => byId.get(m.id) ?? m), ...created]);
+    setPage(1);
+  };
   const handleUpdated = (updated: Member) =>
     setMembers((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
   const handleDeleted = (id: number) => {
@@ -320,7 +326,10 @@ export function MembersTable({
           <h2 className="text-xl font-bold tracking-tight text-foreground">Panel de Socios</h2>
           <p className="text-sm text-muted-foreground mt-0.5">Gestión de membresías del gimnasio</p>
         </div>
-        <CreateMemberDialog onCreated={handleCreated} />
+        <div className="flex flex-wrap justify-end gap-2">
+          <ImportPhotoDialog members={members} onImported={handleImported} />
+          <CreateMemberDialog onCreated={handleCreated} />
+        </div>
       </div>
 
       {/* Stats */}
