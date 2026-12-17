@@ -17,7 +17,7 @@ async function upload(page: Page) {
 
 const state = (row: import("@playwright/test").Locator) => row.getByTestId("import-row-state").first();
 
-test.describe("Importar pagos desde foto · escritorio", () => {
+test.describe("Photo import · desktop", () => {
   test.beforeEach(async ({ page }) => {
     await setupApiMocks(page);
     await setupImportMocks(page);
@@ -131,7 +131,7 @@ test.describe("Importar pagos desde foto · escritorio", () => {
   });
 });
 
-test.describe("Importar pagos desde foto · móvil", () => {
+test.describe("Photo import · mobile", () => {
   test.use({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
 
   test.beforeEach(async ({ page }) => {

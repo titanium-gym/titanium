@@ -31,20 +31,20 @@ const RESPONSE_SCHEMA = {
       items: {
         type: "object",
         properties: {
-          full_name: { type: "string", description: "Nombre tal como aparece, con mayúsculas iniciales" },
+          full_name: { type: "string", description: "Full name as written, in title case" },
           fee_amount: {
             anyOf: [{ type: "integer" }, { type: "null" }],
-            description: "Importe pagado en euros tal como aparece; null si no se lee",
+            description: "Amount paid in euros as written; null if unreadable",
           },
           paid_at: {
             anyOf: [{ type: "string" }, { type: "null" }],
-            description: "Fecha de pago convertida a yyyy-MM-dd; null si no se lee",
+            description: "Payment date as yyyy-MM-dd; null if unreadable",
           },
-          raw_text: { type: "string", description: "Texto literal de la línea, sin interpretar" },
-          notes: { anyOf: [{ type: "string" }, { type: "null" }], description: "Cualquier anotación extra de la línea" },
+          raw_text: { type: "string", description: "Verbatim text of the line, uninterpreted" },
+          notes: { anyOf: [{ type: "string" }, { type: "null" }], description: "Any extra annotation on the line, in Spanish" },
           uncertain: {
             type: "boolean",
-            description: "true si algún dato de la línea es ilegible o ambiguo",
+            description: "true if any value on the line is unreadable or ambiguous",
           },
         },
         required: ["full_name", "fee_amount", "paid_at", "raw_text", "notes", "uncertain"],
@@ -58,17 +58,18 @@ const RESPONSE_SCHEMA = {
 
 function instructions(today: string): string {
   return [
-    "Eres un asistente que transcribe notas manuscritas de un gimnasio.",
-    "La imagen contiene una lista de pagos de socios. Cada línea tiene nombre y apellidos, fecha e importe.",
-    "Los importes posibles son 30, 35 o 10 (bono). Devuelve el importe tal como aparece.",
-    "Devuelve una fila por cada línea que registre un pago, en el mismo orden que en la hoja (de arriba abajo).",
-    "Ignora títulos, totales, sumas y líneas tachadas enteras.",
-    `Hoy es ${today}. Las fechas están escritas como dd/mm/aaaa (día primero); conviértelas a yyyy-MM-dd.`,
-    "Si una fecha no lleva año, usa el año que la deje más cerca de hoy sin pasar de hoy, y marca uncertain = true.",
-    "Si una línea usa comillas, \"idem\" o una raya para repetir la fecha o el importe de la línea de arriba, copia ese valor y explícalo en notes.",
-    "Si una cifra está tachada y reescrita, usa el valor final, explícalo en notes y marca uncertain = true.",
-    "No inventes datos: si algo no se lee, pon null y marca uncertain = true.",
-    "Marca uncertain = true también si dudas entre dos lecturas de un nombre, una cifra o una fecha.",
+    "You transcribe handwritten notes from a gym in Spain.",
+    "The image is a list of member payments. Each line has a full name, a date and an amount.",
+    "Possible amounts are 30, 35 or 10 (a pass). Return the amount as written.",
+    "Return one row per line that records a payment, in the same order as on the sheet (top to bottom).",
+    "Ignore titles, totals, sums and fully crossed-out lines.",
+    `Today is ${today}. Dates are written dd/mm/yyyy (day first); convert them to yyyy-MM-dd.`,
+    "If a date has no year, use the year that puts it closest to today without going past today, and set uncertain = true.",
+    "If a line repeats the date or amount of the line above with ditto marks, \"idem\" or a dash, copy that value and say so in notes.",
+    "If a figure is crossed out and rewritten, use the final value, say so in notes and set uncertain = true.",
+    "Never make up data: if something is unreadable, return null and set uncertain = true.",
+    "Also set uncertain = true if you hesitate between two readings of a name, a figure or a date.",
+    "Keep names exactly as written, with their accents. Write notes in Spanish: the reviewer reads them.",
   ].join("\n");
 }
 
@@ -142,7 +143,7 @@ export async function extractRowsFromImage(
                 data: Buffer.from(image.bytes).toString("base64"),
               },
             },
-            { type: "text", text: "Transcribe los pagos de esta hoja." },
+            { type: "text", text: "Transcribe the payments on this sheet." },
           ],
         },
       ],
