@@ -173,7 +173,8 @@ describe("POST /api/members/import/extract", () => {
 
   beforeEach(() => {
     vi.stubGlobal("fetch", fetchMock);
-    vi.stubEnv("OPENAI_API_KEY", "sk-test");
+    vi.stubEnv("ANTHROPIC_API_KEY", "sk-ant-test");
+    vi.stubEnv("ANTHROPIC_MODEL", "");
     fetchMock.mockReset();
   });
   afterEach(() => {
@@ -188,10 +189,30 @@ describe("POST /api/members/import/extract", () => {
     return POST(new Request("http://localhost/api", { method: "POST", body: form }));
   }
 
+  const json = { "content-type": "application/json" };
+  const claudeReply = (text: string, stop_reason = "end_turn") =>
+    new Response(
+      JSON.stringify({
+        id: "msg_test",
+        type: "message",
+        role: "assistant",
+        model: "claude-opus-5-5",
+        content: [{ type: "thinking", thinking: "", signature: "x" }, ...(text ? [{ type: "text", text }] : [])],
+        stop_reason,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      }),
+      { status: 200, headers: json }
+    );
+  const apiError = (status: number) =>
+    new Response(JSON.stringify({ type: "error", error: { type: "error", message: "x" } }), {
+      status,
+      headers: { ...json, "retry-after-ms": "0" },
+    });
+
   const jpeg = () => new File([new Uint8Array([0xff, 0xd8, 0xff])], "a.jpg", { type: "image/jpeg" });
 
   it("returns 503 when no API key is configured", async () => {
-    vi.stubEnv("OPENAI_API_KEY", "");
+    vi.stubEnv("ANTHROPIC_API_KEY", "");
     const res = await post(jpeg());
     expect(res.status).toBe(503);
     expect(fetchMock).not.toHaveBeenCalled();
@@ -208,14 +229,7 @@ describe("POST /api/members/import/extract", () => {
       { full_name: "Pepe", fee_amount: 40, paid_at: "5 dic", raw_text: "Pepe 40", notes: null, uncertain: false },
       { full_name: "Bono Uno", fee_amount: 10, paid_at: "2026-12-05", raw_text: "Bono Uno 10", notes: null, uncertain: false },
     ];
-    fetchMock.mockResolvedValue(
-      new Response(
-        JSON.stringify({
-          output: [{ type: "message", content: [{ type: "output_text", text: JSON.stringify({ rows }) }] }],
-        }),
-        { status: 200 }
-      )
-    );
+    fetchMock.mockResolvedValue(claudeReply(JSON.stringify({ rows })));
 
     const res = await post(jpeg());
     expect(res.status).toBe(200);
@@ -227,17 +241,42 @@ describe("POST /api/members/import/extract", () => {
     ]);
 
     const [url, init] = fetchMock.mock.calls[0];
-    expect(url).toBe("https://api.openai.com/v1/responses");
+    expect(String(url)).toBe("https://api.anthropic.com/v1/messages");
     const sent = JSON.parse(init.body);
-    expect(sent.store).toBe(false);
-    expect(sent.text.format.strict).toBe(true);
-    expect(init.headers.Authorization).toBe("Bearer sk-test");
+    expect(sent.model).toBe("claude-opus-5-5");
+    expect(sent.fallbacks).toBe("default");
+    expect(sent.output_config.format.type).toBe("json_schema");
+    expect(sent.messages[0].content[0].source).toMatchObject({ type: "base64", media_type: "image/jpeg" });
+    expect(new Headers(init.headers).get("authorization")).toBe("Bearer sk-ant-test");
+  });
+
+  it("omits the fallback for models that do not take it", async () => {
+    vi.stubEnv("ANTHROPIC_MODEL", "claude-haiku-5-5");
+    fetchMock.mockResolvedValue(claudeReply(JSON.stringify({ rows: [] })));
+    const res = await post(jpeg());
+    expect(res.status).toBe(200);
+    const sent = JSON.parse(fetchMock.mock.calls[0][1].body);
+    expect(sent.model).toBe("claude-haiku-5-5");
+    expect(sent.fallbacks).toBeUndefined();
+  });
+
+  it("rejects a refused or truncated reply", async () => {
+    fetchMock.mockResolvedValue(claudeReply("", "refusal"));
+    const res = await post(jpeg());
+    expect(res.status).toBe(502);
   });
 
   it("maps provider errors to a generic message", async () => {
-    fetchMock.mockResolvedValue(new Response("{}", { status: 500 }));
+    fetchMock.mockImplementation(async () => apiError(400));
     const res = await post(jpeg());
     expect(res.status).toBe(502);
+  });
+
+  it("reports an overloaded provider as temporary", async () => {
+    fetchMock.mockImplementation(async () => apiError(429));
+    const res = await post(jpeg());
+    expect(res.status).toBe(503);
+    expect((await res.json()).error).toMatch(/saturado/);
   });
 });
 
