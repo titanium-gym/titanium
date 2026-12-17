@@ -24,7 +24,8 @@ export default async function DashboardLayout({
       <SidebarProvider>
         <AppSidebar user={user} />
 
-        <SidebarInset>
+        {/* min-w-0: a flex item defaults to its content width, so a wide table would push the page past the viewport. */}
+        <SidebarInset className="min-w-0">
           {/* Thin topbar: trigger + logout */}
           <header className="sticky top-0 z-50 flex items-center h-11 px-4 gap-2 bg-background/70 backdrop-blur-xl border-b border-border/40">
             <SidebarTrigger className="text-muted-foreground hover:text-foreground -ml-1 transition-colors" />
