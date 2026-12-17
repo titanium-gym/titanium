@@ -2,24 +2,21 @@
 
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { AlertTriangle, Camera, CheckCircle2, Loader2 } from "lucide-react";
+import { Camera, ChevronDown, Loader2, ZoomIn, ZoomOut } from "lucide-react";
 import type { Member } from "@/lib/supabase";
 import type { ExtractedRow } from "@/lib/schemas/import";
-import { FEE_TIERS, IGNORED_IMPORT_FEE, type FeeTier } from "@/lib/constants";
 import { todayISO } from "@/lib/utils/date";
 import {
-  buildReviewRows,
-  rowError,
-  rowWarnings,
-  type ReviewAction,
-  suggestedExpiry,
+  evaluateRows,
+  isImportable,
   toImportPayload,
+  toReviewRows,
+  type Evaluation,
   type ReviewRow,
 } from "@/lib/utils/import-review";
+import { useIsMobile } from "@/hooks/use-mobile";
+import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Badge } from "@/components/ui/badge";
-import { NativeSelect, NativeSelectOption } from "@/components/ui/native-select";
 import {
   Dialog,
   DialogContent,
@@ -28,17 +25,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-
-const ACTION_LABEL: Record<ReviewAction, string> = {
-  create: "Alta nueva",
-  renew: "Renovación",
-  correct: "Corrección de pago",
-};
+import { ReviewList, ReviewTable, rowState, type RowState } from "./ImportReview";
 
 const MAX_SIDE = 2048;
 const JPEG_QUALITY = 0.85;
 
-type Step = "select" | "reading" | "review" | "saving";
+type Step = "select" | "reading" | "review" | "confirm" | "saving";
 
 /** Downscale and re-encode as JPEG: keeps uploads small and strips EXIF (incl. location). */
 async function prepareImage(file: File): Promise<{ blob: Blob; preview: string }> {
@@ -53,7 +45,7 @@ async function prepareImage(file: File): Promise<{ blob: Blob; preview: string }
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("toBlob"))), "image/jpeg", JPEG_QUALITY)
   );
   // data: URL, not blob:, because the CSP only allows data: images.
-  return { blob, preview: canvas.toDataURL("image/jpeg", 0.6) };
+  return { blob, preview: canvas.toDataURL("image/jpeg", 0.7) };
 }
 
 interface ImportResult {
@@ -63,6 +55,34 @@ interface ImportResult {
   failed: number[];
 }
 
+type Filter = "review" | "all" | "renew" | "create" | "correct" | "skip";
+
+const FILTERS: { id: Filter; label: string; dot?: string }[] = [
+  { id: "review", label: "Revisar" },
+  { id: "all", label: "Todas" },
+  { id: "renew", label: "Renovaciones", dot: "bg-emerald-500" },
+  { id: "create", label: "Altas", dot: "bg-sky-500" },
+  { id: "correct", label: "Correcciones", dot: "bg-violet-500" },
+  { id: "skip", label: "No se importan", dot: "bg-muted-foreground/50" },
+];
+
+function matchesFilter(filter: Filter, state: RowState, e: Evaluation): boolean {
+  switch (filter) {
+    case "all":
+      return true;
+    case "review":
+      return state === "stale" || state === "error" || (e.warnings.length > 0 && ["renew", "create", "correct"].includes(state));
+    case "skip":
+      return state === "pass" || state === "applied" || state === "excluded";
+    default:
+      return state === filter;
+  }
+}
+
+function plural(n: number, one: string, many: string) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 export function ImportPhotoDialog({
   members,
   onImported,
@@ -70,30 +90,44 @@ export function ImportPhotoDialog({
   members: Member[];
   onImported: (created: Member[], updated: Member[]) => void;
 }) {
+  const isMobile = useIsMobile();
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>("select");
   const [rows, setRows] = useState<ReviewRow[]>([]);
+  const [evaluations, setEvaluations] = useState<Evaluation[]>([]);
+  const [dirty, setDirty] = useState<Set<number>>(new Set());
+  const [filter, setFilter] = useState<Filter>("all");
   const [preview, setPreview] = useState<string | null>(null);
+  const [showPhoto, setShowPhoto] = useState(false);
   const [zoom, setZoom] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
 
-  const membersById = useMemo(() => new Map(members.map((m) => [m.id, m])), [members]);
-  const sortedMembers = useMemo(
-    () => [...members].sort((a, b) => a.full_name.localeCompare(b.full_name, "es")),
-    [members]
+  const states = rows.map((r, i) => rowState(r, evaluations[i], dirty.has(r.key)));
+  const count = (state: RowState) => states.filter((s) => s === state).length;
+  const filterCount = (f: Filter) => rows.filter((_, i) => matchesFilter(f, states[i], evaluations[i])).length;
+  const visible = useMemo(
+    () => new Set(rows.filter((_, i) => matchesFilter(filter, states[i], evaluations[i])).map((r) => r.key)),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- states derive from these
+    [rows, evaluations, dirty, filter]
   );
+  const importable = rows.filter((r, i) => !dirty.has(r.key) && isImportable(r, evaluations[i]));
+  const errorCount = count("error");
+  const canImport = dirty.size === 0 && errorCount === 0 && importable.length > 0;
 
-  const errors = rows.map((r) => (r.include ? rowError(r, rows) : null));
-  const today = todayISO();
-  const warnings = rows.map((r) => rowWarnings(r, membersById, today));
-  const count = (action: ReviewAction) => included.filter((r) => r.action === action).length;
-  const included = rows.filter((r) => r.include);
-  const invalidCount = errors.filter(Boolean).length;
+  const summary = [
+    count("renew") && plural(count("renew"), "renovación", "renovaciones"),
+    count("create") && plural(count("create"), "alta", "altas"),
+    count("correct") && plural(count("correct"), "corrección", "correcciones"),
+  ].filter(Boolean) as string[];
 
   function reset() {
     setStep("select");
     setRows([]);
+    setEvaluations([]);
+    setDirty(new Set());
+    setFilter("all");
     setPreview(null);
+    setShowPhoto(false);
     setZoom(false);
     if (fileInput.current) fileInput.current.value = "";
   }
@@ -102,6 +136,11 @@ export function ImportPhotoDialog({
     if (step === "reading" || step === "saving") return;
     setOpen(next);
     if (!next) reset();
+  }
+
+  function check(nextRows: ReviewRow[] = rows) {
+    setEvaluations(evaluateRows(nextRows, members, todayISO()));
+    setDirty(new Set());
   }
 
   async function handleFile(file: File | undefined) {
@@ -133,7 +172,9 @@ export function ImportPhotoDialog({
         reset();
         return;
       }
-      setRows(buildReviewRows(extracted, members));
+      const reviewRows = toReviewRows(extracted);
+      setRows(reviewRows);
+      check(reviewRows);
       setStep("review");
     } catch {
       toast.error("Error de conexión");
@@ -142,32 +183,19 @@ export function ImportPhotoDialog({
   }
 
   function updateRow(key: number, patch: Partial<ReviewRow>) {
-    setRows((prev) =>
-      prev.map((r) => {
-        if (r.key !== key) return r;
-        const next = { ...r, ...patch };
-        // Dates and member drive the expiry unless it is the field being edited.
-        if (!("expires_at" in patch) && ("paid_at" in patch || "member_id" in patch || "action" in patch)) {
-          const member = next.member_id !== null ? membersById.get(next.member_id) : undefined;
-          next.expires_at = suggestedExpiry(next.action, next.paid_at, member);
-        }
-        if ("member_id" in patch && next.fee_amount === null && next.member_id !== null) {
-          const fee = membersById.get(next.member_id)?.fee_amount;
-          if (fee === 30 || fee === 35) next.fee_amount = fee;
-        }
-        return next;
-      })
-    );
+    setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+    setDirty((prev) => new Set(prev).add(key));
+    if (step === "confirm") setStep("review");
   }
 
   async function handleSave() {
-    if (invalidCount > 0 || included.length === 0) return;
+    if (!canImport) return;
     setStep("saving");
     try {
       const res = await fetch("/api/members/import", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ rows: toImportPayload(rows) }),
+        body: JSON.stringify({ rows: toImportPayload(rows, evaluations) }),
       });
       const body = (await res.json().catch(() => ({}))) as Partial<ImportResult> & { error?: string };
       if (!res.ok && res.status !== 207) {
@@ -180,16 +208,23 @@ export function ImportPhotoDialog({
       onImported(created, updated);
 
       const parts = [
-        created.length && `${created.length} altas`,
-        updated.length && `${updated.length} renovaciones`,
+        created.length && plural(created.length, "alta", "altas"),
+        updated.length && plural(updated.length, "renovación", "renovaciones"),
         body.skipped?.length && `${body.skipped.length} ya registradas`,
       ].filter(Boolean);
 
-      // Indices in the response refer to the included rows, in order.
-      const failedKeys = new Set((body.failed ?? []).map((i) => included[i]?.key));
+      // Indices in the response refer to the importable rows, in order.
+      const failedKeys = new Set((body.failed ?? []).map((i) => importable[i]?.key));
       if (failedKeys.size > 0) {
-        toast.warning(`${parts.join(", ") || "Nada importado"}. ${failedKeys.size} filas fallaron: revísalas y vuelve a guardar.`);
-        setRows((prev) => prev.filter((r) => !r.include || failedKeys.has(r.key)));
+        toast.warning(
+          `${parts.join(", ") || "Nada importado"}. ${plural(failedKeys.size, "línea falló", "líneas fallaron")}: revisa y vuelve a importar.`
+        );
+        const sent = new Set(importable.map((r) => r.key));
+        const remaining = rows.filter((r) => !sent.has(r.key) || failedKeys.has(r.key));
+        setRows(remaining);
+        // Members changed: everything left needs a fresh check.
+        setDirty(new Set(remaining.map((r) => r.key)));
+        setFilter("all");
         setStep("review");
         return;
       }
@@ -202,7 +237,26 @@ export function ImportPhotoDialog({
     }
   }
 
+  const reviewing = step === "review" || step === "confirm" || step === "saving";
   const busy = step === "reading" || step === "saving";
+
+  const emptyFilter = visible.size === 0 && (
+    <p className="py-10 text-center text-sm text-muted-foreground">
+      {filter === "review" ? "Nada que revisar." : "No hay líneas en este filtro."}
+    </p>
+  );
+
+  const photo = preview && (
+    <div className={cn("overflow-auto rounded-lg border bg-muted/30", isMobile ? "max-h-72" : "flex-1")}>
+      {/* eslint-disable-next-line @next/next/no-img-element -- local data: URL */}
+      <img
+        src={preview}
+        alt="Foto de las notas"
+        className={zoom ? "max-w-none w-[220%]" : "w-full h-auto"}
+        onClick={() => setZoom((z) => !z)}
+      />
+    </div>
+  );
 
   return (
     <Dialog open={open} onOpenChange={handleOpenChange}>
@@ -216,275 +270,153 @@ export function ImportPhotoDialog({
       />
       <DialogContent
         className={
-          step === "review" || step === "saving"
-            ? "sm:max-w-6xl max-h-[92vh] overflow-y-auto"
+          reviewing
+            ? "flex flex-col gap-0 p-0 max-w-none sm:max-w-none w-screen h-[100dvh] rounded-none md:w-[min(1400px,95vw)] md:h-[90vh] md:rounded-xl"
             : "sm:max-w-md"
         }
       >
-        <DialogHeader>
-          <DialogTitle>Importar pagos desde una foto</DialogTitle>
-          <DialogDescription>
-            {step === "review" || step === "saving"
-              ? "Nada se guarda hasta que pulses Guardar. Revisa las filas en amarillo."
-              : "Haz una foto de la hoja de pagos, bien iluminada y recta."}
-          </DialogDescription>
-        </DialogHeader>
+        {!reviewing ? (
+          <>
+            <DialogHeader>
+              <DialogTitle>Importar pagos desde una foto</DialogTitle>
+              <DialogDescription>Haz una foto de la hoja de pagos, bien iluminada y recta.</DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-col items-center gap-4 py-6">
+              <input
+                ref={fileInput}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="sr-only"
+                aria-label="Foto de las notas"
+                data-testid="import-photo-input"
+                onChange={(e) => handleFile(e.target.files?.[0])}
+                disabled={busy}
+              />
+              <Button onClick={() => fileInput.current?.click()} disabled={busy} size="lg">
+                {step === "reading" ? (
+                  <>
+                    <Loader2 className="w-4 h-4 mr-2 animate-spin" />
+                    Leyendo la foto…
+                  </>
+                ) : (
+                  <>
+                    <Camera className="w-4 h-4 mr-2" />
+                    Hacer o elegir foto
+                  </>
+                )}
+              </Button>
+              {step === "reading" && <p className="text-xs text-muted-foreground">Puede tardar hasta un minuto.</p>}
+            </div>
+          </>
+        ) : (
+          <>
+            <DialogHeader className="border-b px-4 pt-4 pb-3 md:px-5">
+              <DialogTitle>Revisar importación</DialogTitle>
+              <DialogDescription>
+                {plural(rows.length, "línea leída", "líneas leídas")} · nada se guarda hasta confirmar
+              </DialogDescription>
+              <div className="-mx-1 mt-2 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Filtrar líneas">
+                {FILTERS.map((f) => {
+                  const n = filterCount(f.id);
+                  if (n === 0 && f.id !== "all" && f.id !== "review") return null;
+                  return (
+                    <button
+                      key={f.id}
+                      type="button"
+                      onClick={() => setFilter(f.id)}
+                      aria-pressed={filter === f.id}
+                      className={cn(
+                        "flex shrink-0 items-center gap-1.5 rounded-full border px-3 py-1 text-xs whitespace-nowrap",
+                        filter === f.id ? "bg-foreground text-background border-foreground font-semibold" : "text-muted-foreground"
+                      )}
+                    >
+                      {f.dot && <span className={cn("h-2 w-2 rounded-full", f.dot)} aria-hidden="true" />}
+                      {f.label}
+                      <b className="tabular-nums">{n}</b>
+                    </button>
+                  );
+                })}
+              </div>
+            </DialogHeader>
 
-        {(step === "select" || step === "reading") && (
-          <div className="flex flex-col items-center gap-4 py-6">
-            <input
-              ref={fileInput}
-              type="file"
-              accept="image/*"
-              capture="environment"
-              className="sr-only"
-              aria-label="Foto de las notas"
-              data-testid="import-photo-input"
-              onChange={(e) => handleFile(e.target.files?.[0])}
-              disabled={busy}
-            />
-            <Button onClick={() => fileInput.current?.click()} disabled={busy} size="lg">
-              {step === "reading" ? (
+            <div className={cn("min-h-0 flex-1", isMobile ? "overflow-y-auto p-3" : "grid grid-cols-[minmax(0,38%)_1fr]")}>
+              {isMobile ? (
                 <>
-                  <Loader2 className="w-4 h-4 mr-2 animate-spin" />
-                  Leyendo la foto…
+                  {preview && (
+                    <div className="mb-3">
+                      <button
+                        type="button"
+                        className="flex w-full items-center justify-between rounded-lg border px-3 py-2 text-sm text-muted-foreground"
+                        onClick={() => setShowPhoto((v) => !v)}
+                        aria-expanded={showPhoto}
+                      >
+                        <span className="flex items-center gap-2">
+                          <Camera className="w-4 h-4" aria-hidden="true" /> {showPhoto ? "Ocultar foto" : "Ver foto original"}
+                        </span>
+                        <ChevronDown className={cn("w-4 h-4 transition-transform", showPhoto && "rotate-180")} aria-hidden="true" />
+                      </button>
+                      {showPhoto && <div className="mt-2">{photo}</div>}
+                    </div>
+                  )}
+                  <ReviewList rows={rows} evaluations={evaluations} dirty={dirty} visible={visible} disabled={step === "saving"} onChange={updateRow} />
+                  {emptyFilter}
                 </>
               ) : (
                 <>
-                  <Camera className="w-4 h-4 mr-2" />
-                  Hacer o elegir foto
+                  <div className="flex min-h-0 flex-col gap-2 border-r p-4">
+                    <div className="flex items-center justify-between text-xs text-muted-foreground">
+                      <span className="flex items-center gap-1.5"><Camera className="w-3.5 h-3.5" aria-hidden="true" /> Foto original</span>
+                      <button type="button" className="flex items-center gap-1 hover:text-foreground" onClick={() => setZoom((z) => !z)}>
+                        {zoom ? <ZoomOut className="w-3.5 h-3.5" aria-hidden="true" /> : <ZoomIn className="w-3.5 h-3.5" aria-hidden="true" />}
+                        {zoom ? "Reducir" : "Ampliar"}
+                      </button>
+                    </div>
+                    {photo}
+                  </div>
+                  <div className="min-h-0 overflow-y-auto px-4 py-2">
+                    <ReviewTable rows={rows} evaluations={evaluations} dirty={dirty} visible={visible} disabled={step === "saving"} onChange={updateRow} />
+                    {emptyFilter}
+                  </div>
                 </>
               )}
-            </Button>
-            {step === "reading" && (
-              <p className="text-xs text-muted-foreground">Puede tardar hasta un minuto.</p>
-            )}
-          </div>
-        )}
-
-        {(step === "review" || step === "saving") && (
-          <div className="space-y-4">
-            {preview && (
-              <button
-                type="button"
-                onClick={() => setZoom((z) => !z)}
-                className="block w-full overflow-auto rounded-lg border border-border bg-muted/30"
-                aria-label={zoom ? "Reducir foto" : "Ampliar foto"}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element -- local data: URL */}
-                <img
-                  src={preview}
-                  alt="Foto de las notas"
-                  className={zoom ? "max-w-none w-[200%]" : "mx-auto max-h-48 object-contain"}
-                />
-              </button>
-            )}
-
-            <div className="overflow-x-auto rounded-lg border border-border">
-              <table className="w-full text-sm" data-testid="import-review-table">
-                <thead className="bg-secondary/40 text-xs text-muted-foreground">
-                  <tr>
-                    <th className="p-2 text-left font-medium">Incluir</th>
-                    <th className="p-2 text-left font-medium">Leído</th>
-                    <th className="p-2 text-left font-medium">Acción</th>
-                    <th className="p-2 text-left font-medium">Socio</th>
-                    <th className="p-2 text-left font-medium">Cuota</th>
-                    <th className="p-2 text-left font-medium">Pago</th>
-                    <th className="p-2 text-left font-medium">Vencimiento</th>
-                    <th className="p-2 text-left font-medium">Estado</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {rows.map((row, i) => {
-                    const error = errors[i];
-                    const rowWarns = warnings[i];
-                    const candidates = new Set(row.candidateIds);
-                    return (
-                      <tr
-                        key={row.key}
-                        data-testid="import-row"
-                        className={
-                          "border-t border-border align-top " +
-                          (!row.include
-                            ? "opacity-50"
-                            : error
-                              ? "bg-destructive/10"
-                              : rowWarns.length > 0
-                                ? "bg-yellow-500/10"
-                                : "")
-                        }
-                      >
-                        <td className="p-2">
-                          <input
-                            type="checkbox"
-                            checked={row.include}
-                            onChange={(e) => updateRow(row.key, { include: e.target.checked })}
-                            aria-label={`Incluir ${row.full_name}`}
-                            disabled={step === "saving" || row.pass}
-                          />
-                        </td>
-                        <td className="p-2 max-w-48 text-xs text-muted-foreground break-words">
-                          {row.raw_text}
-                        </td>
-                        <td className="p-2">
-                          <NativeSelect
-                            size="sm"
-                            value={row.action}
-                            onChange={(e) =>
-                              updateRow(row.key, { action: e.target.value as ReviewRow["action"] })
-                            }
-                            aria-label="Acción"
-                            disabled={step === "saving"}
-                          >
-                            <NativeSelectOption value="renew">Renovar</NativeSelectOption>
-                            <NativeSelectOption value="correct">Corregir pago</NativeSelectOption>
-                            <NativeSelectOption value="create">Alta</NativeSelectOption>
-                          </NativeSelect>
-                        </td>
-                        <td className="p-2 min-w-52">
-                          {row.action === "create" ? (
-                            <Input
-                              value={row.full_name}
-                              onChange={(e) => updateRow(row.key, { full_name: e.target.value })}
-                              className="h-7 text-sm"
-                              aria-label="Nombre"
-                              disabled={step === "saving"}
-                            />
-                          ) : (
-                            <NativeSelect
-                              size="sm"
-                              className="w-full"
-                              value={row.member_id ?? ""}
-                              onChange={(e) =>
-                                updateRow(row.key, {
-                                  member_id: e.target.value ? Number(e.target.value) : null,
-                                })
-                              }
-                              aria-label="Socio"
-                              disabled={step === "saving"}
-                            >
-                              <NativeSelectOption value="">— Elegir socio —</NativeSelectOption>
-                              {row.candidateIds.map((id) => (
-                                <NativeSelectOption key={`c${id}`} value={id}>
-                                  {membersById.get(id)?.full_name} ★
-                                </NativeSelectOption>
-                              ))}
-                              {sortedMembers
-                                .filter((m) => !candidates.has(m.id))
-                                .map((m) => (
-                                  <NativeSelectOption key={m.id} value={m.id}>
-                                    {m.full_name}
-                                  </NativeSelectOption>
-                                ))}
-                            </NativeSelect>
-                          )}
-                        </td>
-                        <td className="p-2">
-                          <NativeSelect
-                            size="sm"
-                            value={row.fee_amount ?? ""}
-                            onChange={(e) =>
-                              updateRow(row.key, {
-                                fee_amount: e.target.value ? (Number(e.target.value) as FeeTier) : null,
-                              })
-                            }
-                            aria-label="Cuota"
-                            disabled={step === "saving"}
-                          >
-                            <NativeSelectOption value="">—</NativeSelectOption>
-                            {FEE_TIERS.map((t) => (
-                              <NativeSelectOption key={t} value={t}>
-                                {t} €
-                              </NativeSelectOption>
-                            ))}
-                          </NativeSelect>
-                        </td>
-                        <td className="p-2">
-                          <Input
-                            type="date"
-                            value={row.paid_at}
-                            onChange={(e) => updateRow(row.key, { paid_at: e.target.value })}
-                            className="h-7 text-sm w-36"
-                            aria-label="Fecha de pago"
-                            disabled={step === "saving"}
-                          />
-                        </td>
-                        <td className="p-2">
-                          <Input
-                            type="date"
-                            value={row.expires_at}
-                            onChange={(e) => updateRow(row.key, { expires_at: e.target.value })}
-                            className="h-7 text-sm w-36"
-                            aria-label="Fecha de vencimiento"
-                            disabled={step === "saving"}
-                          />
-                        </td>
-                        <td className="p-2 text-xs min-w-40" data-testid="import-row-status">
-                          {row.pass ? (
-                            <Badge variant="secondary">Bono {IGNORED_IMPORT_FEE} € · no se importa</Badge>
-                          ) : !row.include ? (
-                            row.alreadyApplied ? (
-                              <Badge variant="secondary">Ya registrado</Badge>
-                            ) : (
-                              <span className="text-muted-foreground">Excluida</span>
-                            )
-                          ) : (
-                            <div className="flex flex-col gap-1">
-                              <span className="font-medium">
-                                {ACTION_LABEL[row.action]}
-                              </span>
-                              {error && (
-                                <span className="flex items-center gap-1 text-destructive">
-                                  <AlertTriangle className="w-3 h-3 shrink-0" aria-hidden="true" />
-                                  {error}
-                                </span>
-                              )}
-                              {rowWarns.map((w) => (
-                                <span key={w} className="text-yellow-600 dark:text-yellow-400">
-                                  {w}
-                                </span>
-                              ))}
-                              {!error && rowWarns.length === 0 && (
-                                <CheckCircle2 className="w-4 h-4 text-green-600" aria-label="Correcta" />
-                              )}
-                            </div>
-                          )}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
             </div>
 
-            <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-3">
-              <p className="text-xs text-muted-foreground">
-                Se harán{" "}
-                <strong className="text-foreground">{count("renew")} renovaciones</strong>,{" "}
-                <strong className="text-foreground">{count("create")} altas</strong>
-                {count("correct") > 0 && (
-                  <>
-                    {" "}y <strong className="text-foreground">{count("correct")} correcciones</strong>
-                  </>
-                )}{" "}
-                ({included.length} de {rows.length} líneas)
-                {invalidCount > 0 && (
-                  <span className="text-destructive"> · {invalidCount} con errores</span>
-                )}
+            <div className="border-t bg-card px-3 pt-2 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:px-5 md:py-3">
+              <p className="mb-2 text-center text-xs text-muted-foreground md:text-left" data-testid="import-summary" aria-live="polite">
+                {dirty.size > 0
+                  ? "Has cambiado datos: pulsa Comprobar para ver el resultado."
+                  : errorCount > 0
+                    ? `${plural(errorCount, "línea tiene", "líneas tienen")} errores: corrígelas o desmárcalas.`
+                    : step === "confirm"
+                      ? `Se harán ${summary.join(", ")}. ¿Confirmas?`
+                      : summary.length > 0
+                        ? `Se harán ${summary.join(", ")}.`
+                        : "No hay nada que importar."}
               </p>
-              <div className="flex justify-end gap-2">
-                <Button variant="outline" onClick={() => handleOpenChange(false)} disabled={busy}>
-                  Cancelar
-                </Button>
-                <Button
-                  onClick={handleSave}
-                  disabled={busy || invalidCount > 0 || included.length === 0}
-                >
-                  {step === "saving" ? "Guardando…" : `Guardar ${included.length}`}
-                </Button>
+              <div className="flex gap-2 md:justify-end">
+                {step === "confirm" ? (
+                  <>
+                    <Button variant="outline" className="h-11 flex-1 md:h-9 md:flex-none" onClick={() => setStep("review")}>
+                      Volver
+                    </Button>
+                    <Button className="h-11 flex-1 md:h-9 md:flex-none" onClick={handleSave}>
+                      Confirmar
+                    </Button>
+                  </>
+                ) : (
+                  <>
+                    <Button variant="outline" className="h-11 flex-1 md:h-9 md:flex-none" onClick={() => check()} disabled={busy}>
+                      Comprobar
+                    </Button>
+                    <Button className="h-11 flex-1 md:h-9 md:flex-none" onClick={() => setStep("confirm")} disabled={busy || !canImport}>
+                      {step === "saving" ? "Guardando…" : `Importar ${importable.length}`}
+                    </Button>
+                  </>
+                )}
               </div>
             </div>
-          </div>
+          </>
         )}
       </DialogContent>
     </Dialog>
