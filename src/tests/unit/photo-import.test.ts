@@ -147,6 +147,15 @@ describe("evaluateRows / toImportPayload", () => {
     expect(evaluateRows(rows, members, TODAY)[0].outcome).toBe("renew");
   });
 
+  it("flags a new member written on two lines", () => {
+    const rows = toReviewRows([extracted({ full_name: "Pedro Sánchez" }), extracted({ full_name: "pedro sanchez" })]);
+    const evals = evaluateRows(rows, members, TODAY);
+    expect(evals.map((e) => e.outcome)).toEqual(["error", "error"]);
+    expect(evals[0].errors).toContain("Alta repetida en otra línea");
+    rows[1].include = false;
+    expect(evaluateRows(rows, members, TODAY)[0].outcome).toBe("create");
+  });
+
   it("sends only included rows that do something", () => {
     const manual = [
       ...members,
@@ -161,9 +170,9 @@ describe("evaluateRows / toImportPayload", () => {
     ]);
     rows[4].include = false;
     expect(toImportPayload(rows, evaluateRows(rows, manual, TODAY))).toEqual([
-      { action: "renew", member_id: 2, correction: false, fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" },
+      { action: "renew", member_id: 2, correction: false, seen: { paid_at: "2026-10-01", expires_at: "2026-11-01" }, fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" },
       { action: "create", full_name: "Pedro Sánchez", notes: "", fee_amount: 30, paid_at: "2026-12-05", expires_at: "2027-01-05" },
-      { action: "renew", member_id: 5, correction: true, fee_amount: 30, paid_at: "2026-12-05", expires_at: "2027-01-05" },
+      { action: "renew", member_id: 5, correction: true, seen: { paid_at: "2026-12-03", expires_at: "2027-01-03" }, fee_amount: 30, paid_at: "2026-12-05", expires_at: "2027-01-05" },
     ]);
   });
 });
@@ -281,52 +290,69 @@ describe("POST /api/members/import/extract", () => {
 });
 
 describe("POST /api/members/import", () => {
-  const inserted: unknown[] = [];
-  const updates: unknown[] = [];
-  const paymentUpdates: unknown[] = [];
-  let current: Array<{ id: number; paid_at: string; expires_at: string }> = [];
+  type Row = Record<string, unknown>;
+  let db: { members: Row[]; payments: Row[] };
+  let failUpdates = false;
+
+  // Minimal in-memory query builder: filters really apply, so conditional updates can miss.
+  function fakeClient() {
+    return {
+      from: (table: "members" | "payments") => {
+        const filters: Array<(r: Row) => boolean> = [];
+        let op: { kind: "select" } | { kind: "update"; values: Row } | { kind: "insert"; rows: Row[] } = {
+          kind: "select",
+        };
+        let limit = Infinity;
+        const run = () => {
+          if (op.kind === "insert") {
+            const rows = op.rows.map((r, n) => ({ id: 100 + db[table].length + n, ...r }));
+            db[table].push(...rows);
+            return { data: rows, error: null };
+          }
+          const hits = db[table].filter((r) => filters.every((f) => f(r)));
+          if (op.kind === "update") {
+            if (failUpdates && table === "members") return { data: null, error: { message: "boom" } };
+            const values = op.values;
+            hits.forEach((r) => Object.assign(r, values));
+          }
+          return { data: hits.slice(0, limit).map((r) => ({ ...r })), error: null };
+        };
+        const b = {
+          select: () => b,
+          insert: (rows: Row[]) => ((op = { kind: "insert", rows }), b),
+          update: (values: Row) => ((op = { kind: "update", values }), b),
+          eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), b),
+          in: (c: string, vs: unknown[]) => (filters.push((r) => vs.includes(r[c])), b),
+          order: () => b,
+          limit: (n: number) => ((limit = n), b),
+          single: async () => {
+            const { data, error } = run();
+            return { data: data?.[0] ?? null, error: error ?? (data?.length ? null : { message: "none" }) };
+          },
+          maybeSingle: async () => {
+            const { data, error } = run();
+            return { data: data?.[0] ?? null, error };
+          },
+          then: (f: (v: unknown) => unknown, r?: (e: unknown) => unknown) => Promise.resolve(run()).then(f, r),
+        };
+        return b;
+      },
+    };
+  }
 
   beforeEach(() => {
-    inserted.length = 0;
-    updates.length = 0;
-    paymentUpdates.length = 0;
-    current = [{ id: 2, paid_at: "2026-10-01", expires_at: "2026-11-01" }];
-    vi.doMock("@/lib/supabase", () => ({
-      getSupabaseClient: () => ({
-        from: (table: string) => {
-          let pendingUpdate: Record<string, unknown> | null = null;
-          let id: number | null = null;
-          const b = {
-            insert: (rows: Array<Record<string, unknown>>) => {
-              inserted.push({ table, rows });
-              return {
-                select: async () => ({
-                  data: rows.map((r, i) => ({ id: 100 + i, ...r })),
-                  error: null,
-                }),
-                then: (f: (v: unknown) => unknown) => Promise.resolve({ error: null }).then(f),
-              };
-            },
-            select: () => b,
-            in: async () => ({ data: current, error: null }),
-            update: (v: Record<string, unknown>) => {
-              pendingUpdate = v;
-              (table === "payments" ? paymentUpdates : updates).push(v);
-              return b;
-            },
-            order: () => b,
-            limit: () => b,
-            maybeSingle: async () => ({ data: { id: 42 }, error: null }),
-            eq: (_c: string, v: number) => {
-              id = v;
-              return b;
-            },
-            single: async () => ({ data: { id, ...pendingUpdate }, error: null }),
-          };
-          return b;
-        },
-      }),
-    }));
+    failUpdates = false;
+    db = {
+      members: [
+        { id: 2, full_name: "Ana Martín", fee_amount: 30, paid_at: "2026-10-01", expires_at: "2026-11-01" },
+        { id: 3, full_name: "Luis Gómez", fee_amount: 30, paid_at: "2026-12-03", expires_at: "2027-01-03" },
+      ],
+      payments: [
+        { id: 40, member_id: 2, fee_amount: 30, paid_at: "2026-10-01", expires_at: "2026-11-01" },
+        { id: 41, member_id: 3, fee_amount: 30, paid_at: "2026-12-03", expires_at: "2027-01-03" },
+      ],
+    };
+    vi.doMock("@/lib/supabase", () => ({ getSupabaseClient: fakeClient }));
   });
   afterEach(() => {
     vi.doUnmock("@/lib/supabase");
@@ -338,15 +364,32 @@ describe("POST /api/members/import", () => {
     return POST(new Request("http://localhost/api", { method: "POST", body: JSON.stringify({ rows }) }));
   }
 
-  const renew = { action: "renew", member_id: 2, fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" };
+  const renew = {
+    action: "renew",
+    member_id: 2,
+    seen: { paid_at: "2026-10-01", expires_at: "2026-11-01" },
+    fee_amount: 35,
+    paid_at: "2026-12-05",
+    expires_at: "2027-01-05",
+  };
+  const correct = {
+    action: "renew",
+    member_id: 3,
+    correction: true,
+    seen: { paid_at: "2026-12-03", expires_at: "2027-01-03" },
+    fee_amount: 30,
+    paid_at: "2026-12-05",
+    expires_at: "2027-01-05",
+  };
   const create = {
     action: "create",
-    full_name: "Pedro",
+    full_name: "Pedro Sánchez",
     fee_amount: 30,
     paid_at: "2026-12-05",
     expires_at: "2027-01-05",
     notes: "",
   };
+  const member = (id: number) => db.members.find((m) => m.id === id);
 
   it("creates and renews, recording one payment each", async () => {
     const res = await post([create, renew]);
@@ -354,44 +397,73 @@ describe("POST /api/members/import", () => {
     const body = await res.json();
     expect(body.created).toHaveLength(1);
     expect(body.updated).toHaveLength(1);
-    expect(updates).toEqual([{ fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" }]);
-    const payments = inserted.find((i) => (i as { table: string }).table === "payments") as {
-      rows: unknown[];
-    };
-    expect(payments.rows).toHaveLength(2);
+    expect(member(2)).toMatchObject({ fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" });
+    expect(db.members).toHaveLength(3);
+    expect(db.payments).toHaveLength(4);
   });
 
   it("a correction amends the last payment instead of adding one", async () => {
-    const res = await post([{ ...renew, correction: true }]);
+    const res = await post([correct]);
     expect(res.status).toBe(200);
-    expect(paymentUpdates).toEqual([
-      { member_id: 2, fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" },
-    ]);
-    expect(inserted).toHaveLength(0);
+    expect(db.payments).toHaveLength(2);
+    expect(db.payments.find((p) => p.id === 41)).toMatchObject({ paid_at: "2026-12-05", expires_at: "2027-01-05" });
   });
 
   it("skips a renewal already applied", async () => {
-    current = [{ id: 2, paid_at: "2026-12-05", expires_at: "2027-01-05" }];
+    Object.assign(member(2)!, { paid_at: "2026-12-05", expires_at: "2027-01-05" });
     const res = await post([renew]);
     const body = await res.json();
     expect(body.skipped).toEqual([0]);
-    expect(updates).toHaveLength(0);
-    expect(inserted).toHaveLength(0);
+    expect(body.updated).toHaveLength(0);
+    expect(db.payments).toHaveLength(2);
   });
 
-  it("reports unknown members as failed", async () => {
+  it("refuses a new member whose name already exists, ignoring case and accents", async () => {
+    const res = await post([{ ...create, full_name: "ANA martin" }, create]);
+    expect(res.status).toBe(207);
+    const body = await res.json();
+    expect(body.conflicts).toEqual([expect.objectContaining({ index: 0, reason: "exists", member: expect.objectContaining({ id: 2 }) })]);
+    expect(body.created).toHaveLength(1);
+    expect(db.members.filter((m) => m.full_name === "ANA martin")).toHaveLength(0);
+  });
+
+  it("refuses a renewal of a member changed since review", async () => {
+    Object.assign(member(2)!, { paid_at: "2026-12-01", expires_at: "2027-01-01" });
+    const res = await post([renew]);
+    expect(res.status).toBe(207);
+    const body = await res.json();
+    expect(body.conflicts).toEqual([
+      expect.objectContaining({ index: 0, reason: "changed", member: expect.objectContaining({ paid_at: "2026-12-01" }) }),
+    ]);
+    expect(member(2)).toMatchObject({ paid_at: "2026-12-01", expires_at: "2027-01-01" });
+    expect(db.payments).toHaveLength(2);
+  });
+
+  it("does not amend a payment when the correction is refused", async () => {
+    Object.assign(member(3)!, { expires_at: "2027-02-03" });
+    const res = await post([correct]);
+    expect((await res.json()).conflicts).toHaveLength(1);
+    expect(db.payments.find((p) => p.id === 41)).toMatchObject({ paid_at: "2026-12-03" });
+  });
+
+  it("reports unknown members and update errors as failed", async () => {
     const res = await post([create, { ...renew, member_id: 7 }]);
     expect(res.status).toBe(207);
     expect((await res.json()).failed).toEqual([1]);
+
+    failUpdates = true;
+    const res2 = await post([renew]);
+    expect(res2.status).toBe(500);
   });
 
-  it("rejects the same member twice", async () => {
-    const res = await post([renew, renew]);
-    expect(res.status).toBe(400);
+  it("rejects the same member or the same new name twice", async () => {
+    expect((await post([renew, renew])).status).toBe(400);
+    expect((await post([create, { ...create, full_name: "pedro  sanchez" }])).status).toBe(400);
   });
 
-  it("rejects invalid rows", async () => {
-    const res = await post([{ ...create, fee_amount: 40 }]);
-    expect(res.status).toBe(400);
+  it("rejects invalid rows and renewals without the reviewed state", async () => {
+    expect((await post([{ ...create, fee_amount: 40 }])).status).toBe(400);
+    const { seen: _seen, ...noSeen } = renew;
+    expect((await post([noSeen])).status).toBe(400);
   });
 });

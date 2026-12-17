@@ -9,7 +9,7 @@ import {
   nextMonthSameDay,
   renewalExpiry,
 } from "@/lib/utils/date";
-import { findNameMatches } from "@/lib/utils/name-match";
+import { findNameMatches, normalizeName } from "@/lib/utils/name-match";
 
 export interface MemberRef {
   id: number;
@@ -162,17 +162,27 @@ export function evaluateRows(
   today: string
 ): Evaluation[] {
   const evaluations = rows.map((r) => evaluateRow(r, members, today));
-  const seen = new Map<number, number>();
+  const memberCount = new Map<number, number>();
+  const newNameCount = new Map<string, number>();
   rows.forEach((r, i) => {
     const e = evaluations[i];
-    if (r.include && (e.outcome === "renew" || e.outcome === "correct") && e.member) {
-      seen.set(e.member.id, (seen.get(e.member.id) ?? 0) + 1);
+    if (!r.include) return;
+    if ((e.outcome === "renew" || e.outcome === "correct") && e.member) {
+      memberCount.set(e.member.id, (memberCount.get(e.member.id) ?? 0) + 1);
+    } else if (e.outcome === "create") {
+      const name = normalizeName(r.full_name);
+      newNameCount.set(name, (newNameCount.get(name) ?? 0) + 1);
     }
   });
   return evaluations.map((e, i) => {
-    if (!rows[i].include || !e.member || (seen.get(e.member.id) ?? 0) < 2) return e;
-    if (e.outcome !== "renew" && e.outcome !== "correct") return e;
-    return { ...e, outcome: "error", errors: [...e.errors, "Socio repetido en otra línea"] };
+    const row = rows[i];
+    if (!row.include) return e;
+    const repeatedMember =
+      (e.outcome === "renew" || e.outcome === "correct") && e.member && (memberCount.get(e.member.id) ?? 0) > 1;
+    const repeatedNewName = e.outcome === "create" && (newNameCount.get(normalizeName(row.full_name)) ?? 0) > 1;
+    if (repeatedMember) return { ...e, outcome: "error", errors: [...e.errors, "Socio repetido en otra línea"] };
+    if (repeatedNewName) return { ...e, outcome: "error", errors: [...e.errors, "Alta repetida en otra línea"] };
+    return e;
   });
 }
 
@@ -189,7 +199,13 @@ export function toImportPayload(rows: readonly ReviewRow[], evaluations: readonl
     const payload =
       e.outcome === "create"
         ? { action: "create", full_name: row.full_name.trim(), notes: "", ...common }
-        : { action: "renew", member_id: e.member!.id, correction: e.outcome === "correct", ...common };
+        : {
+            action: "renew",
+            member_id: e.member!.id,
+            correction: e.outcome === "correct",
+            seen: { paid_at: e.member!.paid_at, expires_at: e.member!.expires_at },
+            ...common,
+          };
     return [importRowSchema.parse(payload)];
   });
 }

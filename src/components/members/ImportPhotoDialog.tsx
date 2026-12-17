@@ -4,7 +4,7 @@ import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Camera, ChevronDown, Loader2, ZoomIn, ZoomOut } from "lucide-react";
 import type { Member } from "@/lib/supabase";
-import type { ExtractedRow } from "@/lib/schemas/import";
+import type { ExtractedRow, ImportConflict } from "@/lib/schemas/import";
 import { todayISO } from "@/lib/utils/date";
 import {
   evaluateRows,
@@ -53,6 +53,7 @@ interface ImportResult {
   updated: Member[];
   skipped: number[];
   failed: number[];
+  conflicts: ImportConflict[];
 }
 
 type Filter = "review" | "all" | "renew" | "create" | "correct" | "skip";
@@ -100,6 +101,8 @@ export function ImportPhotoDialog({
   const [preview, setPreview] = useState<string | null>(null);
   const [showPhoto, setShowPhoto] = useState(false);
   const [zoom, setZoom] = useState(false);
+  // Shown inside the dialog: a toast would cover its action bar.
+  const [notice, setNotice] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
 
   const states = rows.map((r, i) => rowState(r, evaluations[i], dirty.has(r.key)));
@@ -129,6 +132,7 @@ export function ImportPhotoDialog({
     setPreview(null);
     setShowPhoto(false);
     setZoom(false);
+    setNotice(null);
     if (fileInput.current) fileInput.current.value = "";
   }
 
@@ -141,6 +145,7 @@ export function ImportPhotoDialog({
   function check(nextRows: ReviewRow[] = rows) {
     setEvaluations(evaluateRows(nextRows, members, todayISO()));
     setDirty(new Set());
+    setNotice(null);
   }
 
   async function handleFile(file: File | undefined) {
@@ -205,7 +210,9 @@ export function ImportPhotoDialog({
       }
       const created = body.created ?? [];
       const updated = body.updated ?? [];
-      onImported(created, updated);
+      const conflicts = body.conflicts ?? [];
+      // Conflicts carry the member's current state, so the next check uses fresh data.
+      onImported(created, [...updated, ...conflicts.map((c) => c.member)]);
 
       const parts = [
         created.length && plural(created.length, "alta", "altas"),
@@ -214,13 +221,18 @@ export function ImportPhotoDialog({
       ].filter(Boolean);
 
       // Indices in the response refer to the importable rows, in order.
-      const failedKeys = new Set((body.failed ?? []).map((i) => importable[i]?.key));
-      if (failedKeys.size > 0) {
-        toast.warning(
-          `${parts.join(", ") || "Nada importado"}. ${plural(failedKeys.size, "línea falló", "líneas fallaron")}: revisa y vuelve a importar.`
-        );
+      const keyOf = (i: number) => importable[i]?.key;
+      const failedKeys = new Set((body.failed ?? []).map(keyOf));
+      const conflictKeys = new Set(conflicts.map((c) => keyOf(c.index)));
+      if (failedKeys.size > 0 || conflictKeys.size > 0) {
+        const problems = [
+          conflictKeys.size > 0 &&
+            `${plural(conflictKeys.size, "línea ha cambiado", "líneas han cambiado")} desde la revisión (socio ya creado o modificado)`,
+          failedKeys.size > 0 && plural(failedKeys.size, "línea falló", "líneas fallaron"),
+        ].filter(Boolean);
+        setNotice(`${parts.join(", ") || "Nada importado"}. ${problems.join("; ")}: pulsa Comprobar y vuelve a importar.`);
         const sent = new Set(importable.map((r) => r.key));
-        const remaining = rows.filter((r) => !sent.has(r.key) || failedKeys.has(r.key));
+        const remaining = rows.filter((r) => !sent.has(r.key) || failedKeys.has(r.key) || conflictKeys.has(r.key));
         setRows(remaining);
         // Members changed: everything left needs a fresh check.
         setDirty(new Set(remaining.map((r) => r.key)));
@@ -316,6 +328,15 @@ export function ImportPhotoDialog({
               <DialogDescription>
                 {plural(rows.length, "línea leída", "líneas leídas")} · nada se guarda hasta confirmar
               </DialogDescription>
+              {notice && (
+                <p
+                  role="alert"
+                  data-testid="import-notice"
+                  className="mt-2 rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                >
+                  {notice}
+                </p>
+              )}
               <div className="-mx-1 mt-2 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Filtrar líneas">
                 {FILTERS.map((f) => {
                   const n = filterCount(f.id);

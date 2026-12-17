@@ -54,13 +54,62 @@ test.describe("Importar pagos desde foto · escritorio", () => {
     await page.getByRole("button", { name: "Confirmar" }).click();
     const sent = (await request).postDataJSON() as { rows: Array<Record<string, unknown>> };
     expect(sent.rows).toEqual([
-      expect.objectContaining({ action: "renew", member_id: 3, fee_amount: 30, correction: false }),
+      expect.objectContaining({
+        action: "renew",
+        member_id: 3,
+        fee_amount: 30,
+        correction: false,
+        seen: expect.objectContaining({ paid_at: expect.any(String), expires_at: expect.any(String) }),
+      }),
       expect.objectContaining({ action: "create", full_name: "Laura Nueva", fee_amount: 35 }),
     ]);
 
     await expect(page.getByText("Importación completada: 1 alta, 1 renovación")).toBeVisible();
     await page.getByLabel("Buscar socio por nombre").fill("Laura");
     await expect(page.getByText("Laura Nueva").filter({ visible: true }).first()).toBeVisible();
+  });
+
+  test("a new member created meanwhile comes back to review as a renewal", async ({ page }) => {
+    const laura = {
+      id: 777,
+      full_name: "Laura Nueva",
+      fee_amount: 35,
+      paid_at: "2026-09-01",
+      expires_at: "2026-10-01",
+      notes: null,
+      created_at: "",
+      updated_at: "",
+    };
+    await page.route("**/api/members/import", async (route) => {
+      const { rows } = route.request().postDataJSON() as { rows: Array<{ action: string }> };
+      const index = rows.findIndex((r) => r.action === "create");
+      await route.fulfill({
+        status: 207,
+        contentType: "application/json",
+        body: JSON.stringify({
+          created: [],
+          updated: [],
+          skipped: [],
+          failed: [],
+          conflicts: index === -1 ? [] : [{ index, reason: "exists", member: laura }],
+        }),
+      });
+    });
+
+    await upload(page);
+    const rows = page.getByTestId("import-row");
+    await rows.nth(1).getByLabel("Importe").selectOption("35");
+    await page.getByRole("button", { name: "Comprobar", exact: true }).click();
+    await expect(state(rows.nth(1))).toHaveAttribute("data-state", "create");
+    await page.getByRole("button", { name: "Importar 2" }).click();
+    await page.getByRole("button", { name: "Confirmar" }).click();
+
+    await expect(page.getByTestId("import-notice")).toContainText("ha cambiado desde la revisión");
+    await expect(rows).toHaveCount(1);
+    await expect(state(rows.nth(0))).toHaveAttribute("data-state", "stale");
+    await page.getByRole("button", { name: "Comprobar", exact: true }).click();
+    await expect(state(rows.nth(0))).toHaveAttribute("data-state", "renew");
+    await expect(page.getByTestId("import-notice")).toHaveCount(0);
   });
 
   test("10 € pass lines are shown but never imported", async ({ page }) => {

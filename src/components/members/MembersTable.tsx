@@ -308,7 +308,12 @@ export function MembersTable({
   };
   const handleImported = (created: Member[], updated: Member[]) => {
     const byId = new Map(updated.map((m) => [m.id, m]));
-    setMembers((prev) => [...prev.map((m) => byId.get(m.id) ?? m), ...created]);
+    setMembers((prev) => {
+      const known = new Set(prev.map((m) => m.id));
+      // Updated members missing locally were created elsewhere since this page loaded.
+      const unseen = updated.filter((m) => !known.has(m.id));
+      return [...prev.map((m) => byId.get(m.id) ?? m), ...unseen, ...created];
+    });
     setPage(1);
   };
   const handleUpdated = (updated: Member) =>
