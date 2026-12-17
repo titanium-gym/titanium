@@ -141,7 +141,7 @@ export async function setupApiMocks(page: Page) {
  */
 export const mockExtractedRows = [
   { full_name: "Socio 003", fee_amount: 30, paid_at: today(), raw_text: "Socio 003 30", notes: null, uncertain: false },
-  { full_name: "Laura Nueva", fee_amount: null, paid_at: today(), raw_text: "Laura Nueva ¿?", notes: null, uncertain: true },
+  { full_name: "Laura Nueva", fee_amount: null, paid_at: today(), raw_text: "Laura Nueva ¿?", notes: "Importe tachado e ilegible", uncertain: true },
 ];
 
 export async function setupImportMocks(page: Page, rows: unknown[] = mockExtractedRows) {

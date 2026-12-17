@@ -3,12 +3,13 @@ import { extractRowsFromImage, PhotoImportError } from "@/lib/photo-import";
 import { todayISO } from "@/lib/utils/date";
 import { NextResponse } from "next/server";
 
-// Under Vercel's 4.5 MB request body limit; the client downsizes photos first.
-const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
+// Under Vercel's 4.5 MB request body and the model's 5 MB per image once base64-encoded
+// (3.5 MB * 4/3 ≈ 4.7 MB); the client downsizes photos to well below this first.
+const MAX_IMAGE_BYTES = 3.5 * 1024 * 1024;
 const ALLOWED_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
 
-// The model can take a while on a dense page.
-export const maxDuration = 120;
+// The model can take a while on a dense page; leaves room for one SDK retry (see photo-import.ts).
+export const maxDuration = 300;
 
 export async function POST(req: Request) {
   const session = await requireAuth();
@@ -29,7 +30,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: "Formato no admitido (JPEG, PNG o WebP)" }, { status: 400 });
   }
   if (image.size === 0 || image.size > MAX_IMAGE_BYTES) {
-    return NextResponse.json({ error: "La imagen supera el tamaño máximo (4 MB)" }, { status: 413 });
+    return NextResponse.json({ error: "La imagen supera el tamaño máximo (3,5 MB)" }, { status: 413 });
   }
 
   try {

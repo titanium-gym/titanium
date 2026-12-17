@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { Member } from "@/lib/supabase";
 import { FEE_TIERS } from "@/lib/constants";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -40,6 +41,8 @@ const renewRow = z.object({
   member_id: z.number().int().positive(),
   /** Amends the member's last payment (same payment recorded twice) instead of adding one. */
   correction: z.boolean().default(false),
+  /** Member state the reviewer checked against; the server refuses the row if it changed since. */
+  seen: z.object({ paid_at: isoDate, expires_at: isoDate }),
   fee_amount: feeAmount,
   paid_at: isoDate,
   expires_at: isoDate,
@@ -50,9 +53,21 @@ export const importRowSchema = z
   .refine((r) => r.expires_at >= r.paid_at, {
     message: "La fecha de vencimiento debe ser igual o posterior a la fecha de pago",
     path: ["expires_at"],
+  })
+  // A renewal never moves the last payment back; only a correction changes it to an earlier date.
+  .refine((r) => r.action !== "renew" || r.correction || r.paid_at > r.seen.paid_at, {
+    message: "Una renovación debe ser posterior al último pago",
+    path: ["paid_at"],
   });
 export type ImportRow = z.infer<typeof importRowSchema>;
 
 export const importRequestSchema = z.object({
   rows: z.array(importRowSchema).min(1, "No hay filas que importar").max(MAX_IMPORT_ROWS),
 });
+
+/** A row not applied because the data changed after review; `member` is its current state. */
+export interface ImportConflict {
+  index: number;
+  reason: "exists" | "changed";
+  member: Member;
+}
