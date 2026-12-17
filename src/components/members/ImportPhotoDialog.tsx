@@ -28,6 +28,7 @@ import {
 import { ReviewList, ReviewTable, rowState, type RowState } from "./ImportReview";
 
 const MAX_SIDE = 2048;
+const TABLE_MIN_WIDTH = 1024;
 const JPEG_QUALITY = 0.85;
 
 type Step = "select" | "reading" | "review" | "confirm" | "saving";
@@ -91,7 +92,8 @@ export function ImportPhotoDialog({
   members: Member[];
   onImported: (created: Member[], updated: Member[]) => void;
 }) {
-  const isMobile = useIsMobile();
+  // Photo beside the table needs room: phones and tablets get the compact list.
+  const isMobile = useIsMobile(TABLE_MIN_WIDTH);
   const [open, setOpen] = useState(false);
   const [step, setStep] = useState<Step>("select");
   const [rows, setRows] = useState<ReviewRow[]>([]);
@@ -361,7 +363,7 @@ export function ImportPhotoDialog({
               </div>
             </DialogHeader>
 
-            <div className={cn("min-h-0 flex-1", isMobile ? "overflow-y-auto p-3" : "grid grid-cols-[minmax(0,38%)_1fr]")}>
+            <div className={cn("min-h-0 flex-1", isMobile ? "overflow-y-auto p-3" : "grid grid-cols-[minmax(0,28%)_1fr] xl:grid-cols-[minmax(0,32%)_1fr]")}>
               {isMobile ? (
                 <>
                   {preview && (
@@ -395,7 +397,7 @@ export function ImportPhotoDialog({
                     </div>
                     {photo}
                   </div>
-                  <div className="min-h-0 overflow-y-auto px-4 py-2">
+                  <div className="min-h-0 overflow-auto px-4 py-2">
                     <ReviewTable rows={rows} evaluations={evaluations} dirty={dirty} visible={visible} disabled={step === "saving"} onChange={updateRow} />
                     {emptyFilter}
                   </div>

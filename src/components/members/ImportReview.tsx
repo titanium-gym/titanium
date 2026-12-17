@@ -165,17 +165,29 @@ function RowExtras({ row, evaluation, disabled, onChange }: { row: ReviewRow; ev
   );
 }
 
-function IncludeToggle({ row, disabled, onChange }: { row: ReviewRow; disabled: boolean; onChange: ReviewViewProps["onChange"] }) {
+function IncludeToggle({
+  row,
+  disabled,
+  onChange,
+  compact = false,
+}: {
+  row: ReviewRow;
+  disabled: boolean;
+  onChange: ReviewViewProps["onChange"];
+  /** Checkbox only; the column header names it. */
+  compact?: boolean;
+}) {
   return (
-    <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
+    <label className={cn("flex items-center gap-1.5 text-xs text-muted-foreground", compact && "h-8 justify-center")}>
       <input
         type="checkbox"
         checked={row.include}
         onChange={(e) => onChange(row.key, { include: e.target.checked })}
         aria-label={`Importar ${row.full_name}`}
         disabled={disabled}
+        className={cn(compact && "size-4")}
       />
-      Importar
+      {!compact && "Importar"}
     </label>
   );
 }
@@ -280,15 +292,15 @@ export function ReviewList({ rows, evaluations, dirty, visible, disabled, onChan
 /** Desktop: every field editable in its row. */
 export function ReviewTable({ rows, evaluations, dirty, visible, disabled, onChange }: ReviewViewProps) {
   return (
-    <table className="w-full border-separate border-spacing-y-1.5 text-sm" data-testid="import-review-table">
+    <table className="w-full min-w-[660px] border-separate border-spacing-y-1.5 text-sm" data-testid="import-review-table">
       <thead>
         <tr className="text-left text-[11px] uppercase tracking-wide text-muted-foreground">
-          <th className="px-2 font-medium w-36">Resultado</th>
-          <th className="px-2 font-medium">Nombre y apellidos</th>
-          <th className="px-2 font-medium w-40">Fecha</th>
-          <th className="px-2 font-medium w-32">Importe</th>
-          <th className="px-2 font-medium w-28">Vence</th>
-          <th className="px-2 font-medium w-24"><span className="sr-only">Importar</span></th>
+          <th className="px-2 font-medium w-28">Resultado</th>
+          <th className="px-2 font-medium min-w-44">Nombre y apellidos</th>
+          <th className="px-2 font-medium w-36">Fecha</th>
+          <th className="px-2 font-medium w-24">Importe</th>
+          <th className="px-2 font-medium w-22">Vence</th>
+          <th className="px-2 font-medium w-14 text-center">Importar</th>
         </tr>
       </thead>
       <tbody>
@@ -332,7 +344,7 @@ export function ReviewTable({ rows, evaluations, dirty, visible, disabled, onCha
                 {state === "stale" || s.muted || !e.expires_at ? "—" : formatDate(e.expires_at)}
               </td>
               <td className={cn(cell, "rounded-r-lg border-r pt-2.5")}>
-                <IncludeToggle row={row} disabled={disabled} onChange={onChange} />
+                <IncludeToggle row={row} disabled={disabled} onChange={onChange} compact />
               </td>
             </tr>
           );
