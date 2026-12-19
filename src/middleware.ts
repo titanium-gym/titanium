@@ -95,6 +95,32 @@ function maybeCleanup() {
 }
 
 // ---------------------------------------------------------------------------
+// CSRF defense in depth: state-changing API calls must come from this origin.
+// SameSite=Lax cookies already block most cross-site POSTs, but not requests
+// from a sibling subdomain (same site). Browsers always send Origin on
+// non-GET fetches, so a missing or foreign Origin is refused.
+// ---------------------------------------------------------------------------
+
+const MUTATING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+export function isSameOriginMutation(req: NextRequest): boolean {
+  const origin = req.headers.get("origin");
+  if (!origin) return false;
+  let originHost: string;
+  try {
+    originHost = new URL(origin).host;
+  } catch {
+    return false;
+  }
+  const hosts = [
+    req.nextUrl.host,
+    req.headers.get("host"),
+    req.headers.get("x-forwarded-host"),
+  ];
+  return hosts.some((h) => h === originHost);
+}
+
+// ---------------------------------------------------------------------------
 // Middleware — rate limiting + NextAuth session check
 // ---------------------------------------------------------------------------
 
@@ -146,6 +172,10 @@ export default auth((req) => {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
     return NextResponse.redirect(new URL("/login", req.nextUrl));
+  }
+
+  if (isApi && MUTATING_METHODS.has(req.method) && !isSameOriginMutation(req)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
 
   // Next.js takes the nonce for its own scripts from the CSP *request* header,
