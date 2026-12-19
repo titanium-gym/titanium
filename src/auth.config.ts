@@ -27,7 +27,11 @@ export const authConfig: NextAuthConfig = {
       return isSessionEmailAllowed(session?.user?.email);
     },
     signIn({ profile }) {
-      return isSessionEmailAllowed(profile?.email);
+      // Google sets email_verified; an unverified address proves nothing.
+      return (
+        profile?.email_verified === true &&
+        isSessionEmailAllowed(profile?.email)
+      );
     },
     session({ session }) {
       return session;

@@ -3,7 +3,11 @@ import { createClient } from "@supabase/supabase-js";
 import { createMockSupabaseClient } from "./supabase-mock";
 
 export function getSupabaseClient() {
-  if (process.env.SUPABASE_MOCK === "true") {
+  // Test-only: never serve mock data in production.
+  if (
+    process.env.SUPABASE_MOCK === "true" &&
+    process.env.NODE_ENV !== "production"
+  ) {
     return createMockSupabaseClient();
   }
   const url = process.env.SUPABASE_URL;

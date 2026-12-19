@@ -14,10 +14,11 @@ type Session = { user: { email: string } } | null;
 function run(
   path: string,
   session: Session,
-  headers: Record<string, string> = {}
+  headers: Record<string, string> = {},
+  method = "GET"
 ): NextResponse {
   const req = Object.assign(
-    new NextRequest(`http://localhost:3000${path}`, { headers }),
+    new NextRequest(`http://localhost:3000${path}`, { headers, method }),
     { auth: session }
   );
   return (middleware as unknown as (r: typeof req) => NextResponse)(req);
@@ -105,6 +106,55 @@ describe("middleware", () => {
 
     expect(responseCsp).toMatch(/script-src 'self' 'nonce-[A-Za-z0-9+/=]+' 'strict-dynamic'/);
     expect(res.headers.get("x-middleware-request-content-security-policy")).toBe(responseCsp);
+  });
+
+  describe("same-origin check on API mutations", () => {
+    it.each(["POST", "PUT", "PATCH", "DELETE"])("lets a same-origin %s through", (method) => {
+      const res = run("/api/members/1", allowed, { origin: "http://localhost:3000" }, method);
+
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+    });
+
+    it("refuses a mutation from another origin", async () => {
+      const res = run(
+        "/api/members/purge",
+        allowed,
+        { origin: "https://evil.example.com" },
+        "POST"
+      );
+
+      expect(res.status).toBe(403);
+      await expect(res.json()).resolves.toEqual({ error: "Forbidden" });
+    });
+
+    it("refuses a mutation from a sibling subdomain", () => {
+      const res = run(
+        "/api/members/1",
+        allowed,
+        { origin: "http://other.localhost:3000" },
+        "DELETE"
+      );
+
+      expect(res.status).toBe(403);
+    });
+
+    it("refuses a mutation without Origin", () => {
+      expect(run("/api/members", allowed, {}, "POST").status).toBe(403);
+    });
+
+    it("refuses a malformed Origin", () => {
+      expect(run("/api/members", allowed, { origin: "null" }, "POST").status).toBe(403);
+    });
+
+    it("does not check Origin on GET", () => {
+      const res = run("/api/members", allowed, { origin: "https://evil.example.com" });
+
+      expect(res.headers.get("x-middleware-next")).toBe("1");
+    });
+
+    it("still answers 401 to anonymous mutations", () => {
+      expect(run("/api/members", null, {}, "POST").status).toBe(401);
+    });
   });
 
   describe("rate limiting", () => {

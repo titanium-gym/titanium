@@ -3,7 +3,7 @@
 ## Authentication
 
 - **Google OAuth only** — no self-registration, no username/password forms.
-- **Email allowlist** — NextAuth's `signIn` callback checks `profile.email` against the `ALLOWED_EMAILS` list. Any other account is rejected server-side before a session is created.
+- **Email allowlist** — NextAuth's `signIn` callback requires `profile.email_verified` and checks `profile.email` against the `ALLOWED_EMAILS` list. Any other account is rejected server-side before a session is created.
 - **Signed JWT** — sessions use JWTs signed with `NEXTAUTH_SECRET` (minimum 32 chars). Without a valid secret, all tokens are invalid.
 - **Session expiry** — 4 hours. After expiry the middleware redirects to `/login`.
 
@@ -23,10 +23,15 @@ Public routes (not protected):
 - `/api/auth/*` (NextAuth callbacks)
 - Static assets (`_next/static`, `_next/image`, etc.)
 
+## CSRF
+
+The session cookie is `SameSite=Lax`. As defense in depth, the middleware refuses with `403` any `POST`, `PUT`, `PATCH` or `DELETE` to `/api/*` whose `Origin` header is missing or does not match the request host, which also covers sibling subdomains.
+
 ## Database
 
 - **Supabase is never accessed from the client** — only from server components and API routes using `SUPABASE_SERVICE_ROLE_KEY`.
 - **RLS enabled** — Row Level Security is active on all tables, and the `service_role` key bypasses it on the server. `002_remove_client_access.sql` removes every policy and table privilege from the unused `anon` and `authenticated` roles. Keep Supabase Auth sign-ups disabled.
+- **`SUPABASE_MOCK` is ignored in production** — the mock client is served only when `NODE_ENV !== "production"`.
 - **`SUPABASE_SERVICE_ROLE_KEY` is a server-only variable** — it is never bundled into the client.
 
 ## HTTP Security Headers

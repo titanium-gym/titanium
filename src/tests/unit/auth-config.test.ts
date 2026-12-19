@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { getAllowedEmails, isSessionEmailAllowed } from "@/auth.config";
+import { authConfig, getAllowedEmails, isSessionEmailAllowed } from "@/auth.config";
 
 describe("getAllowedEmails", () => {
   beforeEach(() => {
@@ -81,5 +81,35 @@ describe("isSessionEmailAllowed", () => {
     vi.stubEnv("ALLOWED_EMAILS", "a@x.com,b@x.com,c@x.com");
     expect(isSessionEmailAllowed("b@x.com")).toBe(true);
     expect(isSessionEmailAllowed("d@x.com")).toBe(false);
+  });
+});
+
+describe("signIn callback", () => {
+  const signIn = (profile: Record<string, unknown> | undefined) =>
+    (authConfig.callbacks!.signIn as unknown as (p: { profile?: unknown }) => boolean)({ profile });
+
+  beforeEach(() => {
+    vi.unstubAllEnvs();
+    vi.stubEnv("ALLOWED_EMAILS", "owner@gmail.com");
+  });
+
+  it("accepts an allowed, verified email", () => {
+    expect(signIn({ email: "owner@gmail.com", email_verified: true })).toBe(true);
+  });
+
+  it("rejects an allowed email that Google has not verified", () => {
+    expect(signIn({ email: "owner@gmail.com", email_verified: false })).toBe(false);
+  });
+
+  it("rejects an allowed email without email_verified", () => {
+    expect(signIn({ email: "owner@gmail.com" })).toBe(false);
+  });
+
+  it("rejects a verified email that is not allowed", () => {
+    expect(signIn({ email: "other@gmail.com", email_verified: true })).toBe(false);
+  });
+
+  it("rejects a missing profile", () => {
+    expect(signIn(undefined)).toBe(false);
   });
 });
