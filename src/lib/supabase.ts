@@ -24,7 +24,8 @@ export type Member = {
   full_name: string;
   fee_amount: number;
   paid_at: string;
-  expires_at: string;
+  /** NULL for a bono, which never expires. */
+  expires_at: string | null;
   notes: string | null;
   created_at: string;
   updated_at: string;
@@ -35,7 +36,8 @@ export type Payment = {
   member_id: number | null;
   fee_amount: number;
   paid_at: string;
-  expires_at: string;
+  /** NULL for a bono, which never expires. */
+  expires_at: string | null;
   created_at: string;
 };
 

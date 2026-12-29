@@ -22,6 +22,7 @@ supabase/migrations/002_remove_client_access.sql
 supabase/migrations/003_keep_payments_on_member_delete.sql
 supabase/migrations/004_fix_function_search_path.sql
 supabase/migrations/005_keep_alive_function.sql
+supabase/migrations/006_fee_change_and_bono.sql
 ```
 
 > ⚠️ Migrations are **manual** — there is no automated migration step in CI/CD.

@@ -18,7 +18,7 @@ import {
 } from "@/components/ui/sheet";
 import { Users, RefreshCw, Download, SlidersHorizontal } from "lucide-react";
 
-type StatusFilter = "all" | "active" | "expiring-soon" | "expired";
+type StatusFilter = "all" | "active" | "expiring-soon" | "expired" | "bono";
 
 interface MembersTableToolbarProps {
   search: string;
@@ -72,6 +72,7 @@ export function MembersTableToolbar({
               <SelectItem value="active">Activos</SelectItem>
               <SelectItem value="expiring-soon">Vence pronto</SelectItem>
               <SelectItem value="expired">Vencidos</SelectItem>
+              <SelectItem value="bono">Bonos</SelectItem>
             </SelectContent>
           </Select>
 
@@ -110,6 +111,7 @@ export function MembersTableToolbar({
                     <SelectItem value="active">Activos</SelectItem>
                     <SelectItem value="expiring-soon">Vence pronto</SelectItem>
                     <SelectItem value="expired">Vencidos</SelectItem>
+                    <SelectItem value="bono">Bonos</SelectItem>
                   </SelectContent>
                 </Select>
               </div>

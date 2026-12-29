@@ -41,7 +41,7 @@ This section lists key conventions:
 
 - UI copy is in Spanish. Keep new user-facing strings aligned with existing language/domain wording (`socios`, `vencimiento`, `cuota`, `inicio`).
 - Private-access app with low-disclosure public surfaces. Before changing `/login`, auth redirects, headers, or rate limiting, check Playwright security/auth specs in `src/tests/e2e`.
-- Fee tiers are hard-coded to `30` and `35` in `src/lib/constants.ts`. If changed, update constant, Zod schema, form select, dashboard charts, and related tests together.
+- Fee tiers depend on `paid_at` (30/35 € until 2026, 35/40 € from 2027-01-01): use `src/lib/utils/fees.ts`. A bono is 20 € with `expires_at` NULL. If amounts change, update `src/lib/constants.ts`, the SQL CHECKs, dashboard charts, and related tests together.
 - Dates use `yyyy-MM-dd` strings. `paid_at` drives `expires_at` via `nextMonthSameDay()`. Expiry status is always derived via shared helpers in `src/lib/utils/expiry.ts`.
 - Dashboard pages reading live Supabase data use `export const dynamic = "force-dynamic"`. Preserve unless data-fetching strategy changes.
 - Database migrations are manual. Apply schema changes in Supabase SQL Editor (`supabase/migrations/001_complete_schema.sql`). No automated migration in CI/CD.

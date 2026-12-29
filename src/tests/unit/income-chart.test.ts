@@ -34,6 +34,12 @@ function dateInMonthsAgo(n: number, day = 10): string {
 }
 
 describe("income chart bucketing", () => {
+  it("keeps every fee and the bonos in their own series", () => {
+    const paid = dateInMonthsAgo(1);
+    const data = computeFeeData([30, 35, 40, 20, 20].map((fee_amount) => ({ paid_at: paid, fee_amount })));
+    expect(findBucket(data, paid)).toMatchObject({ "30 €": 30, "35 €": 35, "40 €": 40, Bonos: 40 });
+  });
+
   it("sums fee_amount in euros, not counts members", () => {
     const paid = dateInMonthsAgo(2);
     const members: Member[] = [

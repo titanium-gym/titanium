@@ -73,6 +73,8 @@ export default async function DashboardPage() {
   ).length;
 
   const proximosAVencer = all
+    // Bonos never expire
+    .filter((m): m is typeof m & { expires_at: string } => m.expires_at !== null)
     .filter((m) => {
       const days = getDaysUntilExpiry(m.expires_at);
       return days >= 0 && days <= 14;

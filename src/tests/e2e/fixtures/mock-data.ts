@@ -3,6 +3,8 @@
  * These fixtures prevent tests from touching the production database
  */
 
+import { feeTiersFor } from "../../../lib/utils/fees";
+
 function offsetDate(days: number): string {
   const d = new Date();
   d.setDate(d.getDate() + days);
@@ -31,7 +33,7 @@ export const mockMembers = Array.from({ length: 50 }, (_, i) => {
   return {
     id: i + 1,
     full_name: `Socio ${String(i + 1).padStart(3, "0")}`,
-    fee_amount: i % 2 === 0 ? 30 : 35,
+    fee_amount: feeTiersFor(paid_at)[i % 2],
     paid_at,
     expires_at,
     notes: i % 5 === 0 ? "Nota de prueba" : null,

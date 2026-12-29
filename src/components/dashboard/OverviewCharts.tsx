@@ -20,10 +20,11 @@ import { es } from "date-fns/locale";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { getExpiryStatus } from "@/lib/utils/expiry";
 import { todayISO } from "@/lib/utils/date";
+import { isBono } from "@/lib/utils/fees";
 
 // Only the fields this component actually reads — lets the caller (the
 // dashboard page) select a narrower column set from Supabase instead of `*`.
-type ChartMember = { expires_at: string };
+type ChartMember = { expires_at: string | null };
 type ChartPayment = { paid_at: string; fee_amount: number };
 
 interface OverviewChartsProps {
@@ -68,25 +69,31 @@ const STATUS_COLORS = {
   Activos: "var(--color-chart-2)",
   "Vence pronto": "var(--color-chart-4)",
   Vencidos: "var(--color-chart-1)",
+  Bonos: "var(--color-chart-7)",
 };
 
 const FEE_COLORS = {
   "30 €": "var(--color-chart-3)",
   "35 €": "var(--color-chart-5)",
+  "40 €": "var(--color-chart-6)",
+  Bonos: "var(--color-chart-7)",
 };
+type FeeSeries = keyof typeof FEE_COLORS;
+const FEE_SERIES = Object.keys(FEE_COLORS) as FeeSeries[];
+
+const emptyBucket = (): Record<FeeSeries, number> => ({ "30 €": 0, "35 €": 0, "40 €": 0, Bonos: 0 });
 
 export function computeFeeData(payments: ChartPayment[]) {
-  const buckets: Record<string, { "30 €": number; "35 €": number }> = {};
+  const buckets: Record<string, Record<FeeSeries, number>> = {};
   const now = parseISO(todayISO());
 
   for (const m of payments) {
     // Use parseISO so date-only strings stay in local time (avoids UTC midnight → day-before shift)
     const month = format(parseISO(m.paid_at), "MMM yy", { locale: es });
-    if (!buckets[month]) buckets[month] = { "30 €": 0, "35 €": 0 };
+    if (!buckets[month]) buckets[month] = emptyBucket();
     const fee = Number(m.fee_amount);
     // Sum euros, not count members
-    if (fee === 30) buckets[month]["30 €"] += fee;
-    else buckets[month]["35 €"] += fee;
+    buckets[month][isBono(fee) ? "Bonos" : (`${fee} €` as FeeSeries)] += fee;
   }
 
   // Last 6 months in order
@@ -96,26 +103,27 @@ export function computeFeeData(payments: ChartPayment[]) {
     months.push(format(d, "MMM yy", { locale: es }));
   }
 
-  return months.map((m) => ({
-    mes: m,
-    "30 €": buckets[m]?.["30 €"] ?? 0,
-    "35 €": buckets[m]?.["35 €"] ?? 0,
-  }));
+  return months.map((mes) => ({ mes, ...(buckets[mes] ?? emptyBucket()) }));
 }
 
 export function OverviewCharts({ members, payments }: OverviewChartsProps) {
   const statusData = useMemo(() => {
-    const counts = { Activos: 0, "Vence pronto": 0, Vencidos: 0 };
+    const counts = { Activos: 0, "Vence pronto": 0, Vencidos: 0, Bonos: 0 };
     for (const m of members) {
       const s = getExpiryStatus(m.expires_at);
       if (s === "active") counts["Activos"]++;
       else if (s === "expiring-soon") counts["Vence pronto"]++;
+      else if (s === "bono") counts["Bonos"]++;
       else counts["Vencidos"]++;
     }
-    return Object.entries(counts).map(([name, value]) => ({ name, value }));
+    return Object.entries(counts)
+      .map(([name, value]) => ({ name, value }))
+      .filter((d) => d.name !== "Bonos" || d.value > 0);
   }, [members]);
 
   const feeData = useMemo(() => computeFeeData(payments), [payments]);
+  // Old fees leave the chart once their last month is out of range.
+  const feeSeries = FEE_SERIES.filter((key) => feeData.some((d) => d[key] > 0));
 
   const hasAnyStatus = statusData.some((d) => d.value > 0);
   const activePct =
@@ -198,7 +206,7 @@ export function OverviewCharts({ members, payments }: OverviewChartsProps) {
         <CardContent>
           <div role="img" aria-label="Gráfico de ingresos por cuota en los últimos 6 meses">
           <ResponsiveContainer width="100%" height={220}>
-            <BarChart data={feeData} barSize={16}>
+            <BarChart data={feeData} barSize={24}>
               <CartesianGrid
                 strokeDasharray="3 3"
                 stroke="var(--color-border)"
@@ -235,8 +243,9 @@ export function OverviewCharts({ members, payments }: OverviewChartsProps) {
                 iconType="circle"
                 wrapperStyle={{ fontSize: "12px" }}
               />
-              {Object.entries(FEE_COLORS).map(([key, color]) => (
-                <Bar key={key} dataKey={key} fill={color} radius={[4, 4, 0, 0]} />
+              {/* Stacked: four bars side by side do not fit six months on a phone. */}
+              {feeSeries.map((key) => (
+                <Bar key={key} dataKey={key} stackId="fee" fill={FEE_COLORS[key]} />
               ))}
             </BarChart>
           </ResponsiveContainer>

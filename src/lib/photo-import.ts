@@ -1,7 +1,7 @@
 import "server-only";
 import Anthropic from "@anthropic-ai/sdk";
 import { extractionSchema, type ExtractedRow, MAX_IMPORT_ROWS } from "@/lib/schemas/import";
-import { FEE_TIERS, IGNORED_IMPORT_FEE } from "@/lib/constants";
+import { FEE_AMOUNTS, IGNORED_IMPORT_FEE } from "@/lib/constants";
 
 const DEFAULT_MODEL = "claude-opus-5-5";
 // Server-side refusal fallback is only sent for models known to accept it.
@@ -61,7 +61,7 @@ function instructions(today: string): string {
   return [
     "You transcribe handwritten notes from a gym in Spain.",
     "The image is a list of member payments. Each line has a full name, a date and an amount.",
-    "Possible amounts are 30, 35 or 10 (a pass). Return the amount as written.",
+    "Possible amounts are 30, 35 or 40 (monthly fee), and 20 or 10 (a pass, \"bono\"). Return the amount as written.",
     "Return one row per line that records a payment, in the same order as on the sheet (top to bottom).",
     "Ignore titles, totals, sums and fully crossed-out lines.",
     `Today is ${today}. Dates are written dd/mm/yyyy (day first); convert them to yyyy-MM-dd.`,
@@ -76,7 +76,7 @@ function instructions(today: string): string {
 
 /** Normalise model output so the review form gets values it can show as-is. */
 function sanitize(row: ExtractedRow): ExtractedRow {
-  const feeOk = ([...FEE_TIERS, IGNORED_IMPORT_FEE] as number[]).includes(row.fee_amount ?? NaN);
+  const feeOk = ([...FEE_AMOUNTS, IGNORED_IMPORT_FEE] as number[]).includes(row.fee_amount ?? NaN);
   const dateOk = row.paid_at !== null && /^\d{4}-\d{2}-\d{2}$/.test(row.paid_at);
   return {
     ...row,

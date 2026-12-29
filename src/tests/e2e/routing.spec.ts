@@ -111,8 +111,8 @@ test.describe("API Routes", () => {
     expect(typeof first.paid_at).toBe("string");
     expect(typeof first.expires_at).toBe("string");
 
-    // Validate fee_amount is 30 or 35
-    expect([30, 35]).toContain(first.fee_amount);
+    // Validate fee_amount is a known fee
+    expect([30, 35, 40]).toContain(first.fee_amount);
 
     // Validate dates are ISO format
     expect(first.paid_at).toMatch(/\d{4}-\d{2}-\d{2}/);

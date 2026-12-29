@@ -1,7 +1,8 @@
 import { requireAuth } from "@/lib/require-auth";
 import { getSupabaseClient } from "@/lib/supabase";
 import { memberUpdateSchema } from "@/lib/schemas/member";
-import { affectsPaymentHistory, isPaymentDateCorrection } from "@/lib/utils/date";
+import { affectsPaymentHistory, formatDate, isPaymentDateCorrection } from "@/lib/utils/date";
+import { convertFee, feeError, hasFeeRunning, isBono } from "@/lib/utils/fees";
 import { NextResponse } from "next/server";
 
 const MEMBER_ID_RE = /^\d+$/;
@@ -60,7 +61,7 @@ export async function PUT(
   }
 
   // Only pass fields that were actually provided — avoids no-op updates.
-  const updateData = Object.fromEntries(
+  const updateData: Record<string, unknown> = Object.fromEntries(
     Object.entries(parsed.data).filter(([, v]) => v !== undefined)
   );
 
@@ -70,21 +71,42 @@ export async function PUT(
 
   const supabase = getSupabaseClient();
 
-  // The edit form always sends paid_at, so compare it with the stored values:
-  // only a changed date, or a same-day renewal, affects the payment history.
-  let previous: { paid_at: string; expires_at: string } | null = null;
-  const { paid_at: nextPaidAt, expires_at: nextExpiresAt } = parsed.data;
-  if (nextPaidAt !== undefined) {
+  // Amount and dates depend on each other, so a partial update is checked
+  // against the stored values. The edit form always sends paid_at: only a changed
+  // date, a switch to or from bono, or a same-day renewal affects the history.
+  let previous: { paid_at: string; expires_at: string | null } | null = null;
+  const { fee_amount: nextFee, paid_at: nextPaidAt, expires_at: nextExpiresAt } = parsed.data;
+  if (nextFee !== undefined || nextPaidAt !== undefined || nextExpiresAt !== undefined) {
     const { data: current, error: fetchError } = await supabase
       .from("members")
-      .select("paid_at, expires_at")
+      .select("fee_amount, paid_at, expires_at")
       .eq("id", id)
       .single();
     if (fetchError || !current) {
       return NextResponse.json({ error: "Not found" }, { status: 404 });
     }
-    const next = { paid_at: nextPaidAt, expires_at: nextExpiresAt ?? current.expires_at };
+
+    const paid_at = nextPaidAt ?? current.paid_at;
+    // A renewal sent without amount keeps the member's tier, at the fee of its date.
+    const fee_amount = nextFee ?? convertFee(current.fee_amount, current.paid_at, paid_at);
+    const bono = isBono(fee_amount);
+    const expires_at = bono ? null : nextExpiresAt === undefined ? current.expires_at : nextExpiresAt;
+
+    const invalid = feeError(fee_amount, paid_at);
+    if (invalid) return NextResponse.json({ error: invalid }, { status: 400 });
+    if (!bono && expires_at === null) {
+      return NextResponse.json({ error: "La fecha de vencimiento es obligatoria" }, { status: 400 });
+    }
+    if (bono && hasFeeRunning(current.expires_at, paid_at)) {
+      return NextResponse.json(
+        { error: `Tiene la cuota en vigor hasta el ${formatDate(current.expires_at)}: no puede pasar a bono` },
+        { status: 409 }
+      );
+    }
+
+    const next = { paid_at, expires_at };
     if (affectsPaymentHistory(current, next)) previous = current;
+    Object.assign(updateData, { fee_amount, expires_at });
   }
 
   const { data, error } = await supabase

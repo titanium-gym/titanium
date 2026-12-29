@@ -5,6 +5,7 @@
 
 import { Page } from "@playwright/test";
 import { mockMembers, mockPayments } from "./mock-data";
+import { feeTiersFor } from "../../../lib/utils/fees";
 
 function today(): string {
   return new Date().toISOString().split("T")[0];
@@ -139,8 +140,11 @@ export async function setupApiMocks(page: Page) {
  * Photo import: canned model output and import result.
  * Registered separately so tests can override the extract response.
  */
+/** Fees in force today, whichever side of the 2027 change the tests run on. */
+export const [LOW_FEE, HIGH_FEE] = feeTiersFor(today());
+
 export const mockExtractedRows = [
-  { full_name: "Socio 003", fee_amount: 30, paid_at: today(), raw_text: "Socio 003 30", notes: null, uncertain: false },
+  { full_name: "Socio 003", fee_amount: LOW_FEE, paid_at: today(), raw_text: `Socio 003 ${LOW_FEE}`, notes: null, uncertain: false },
   { full_name: "Laura Nueva", fee_amount: null, paid_at: today(), raw_text: "Laura Nueva ¿?", notes: "Importe tachado e ilegible", uncertain: true },
 ];
 

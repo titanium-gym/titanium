@@ -51,7 +51,7 @@ export default async function PagosPage() {
       <div>
         <h1 className="text-2xl font-black tracking-tight text-foreground">Pagos</h1>
         <p className="text-sm text-muted-foreground mt-0.5">
-          Historial completo de renovaciones
+          Historial de cuotas y bonos
         </p>
       </div>
 
@@ -116,7 +116,7 @@ export default async function PagosPage() {
                         {member?.full_name ?? "Socio eliminado"}
                       </p>
                       <p className="text-[11px] text-muted-foreground tabular-nums">
-                        {formatDate(p.paid_at)} → vence {formatDate(p.expires_at)}
+                        {formatDate(p.paid_at)}{p.expires_at ? ` → vence ${formatDate(p.expires_at)}` : " · bono"}
                       </p>
                     </div>
                     <div className="flex items-center gap-2 shrink-0">

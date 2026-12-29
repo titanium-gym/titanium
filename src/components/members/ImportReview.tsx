@@ -12,7 +12,7 @@ import {
   UserPlus,
   type LucideIcon,
 } from "lucide-react";
-import { IGNORED_IMPORT_FEE } from "@/lib/constants";
+import { BONO_FEE, IGNORED_IMPORT_FEE } from "@/lib/constants";
 import { formatDate } from "@/lib/utils/date";
 import {
   REVIEW_AMOUNTS,
@@ -44,7 +44,7 @@ export const STATE_STYLE: Record<RowState, StateStyle> = {
   create: { label: "Alta nueva", icon: UserPlus, bar: "border-l-sky-500", chip: "bg-sky-500/15 text-sky-600 dark:text-sky-400" },
   correct: { label: "Corrección", icon: PencilLine, bar: "border-l-violet-500", chip: "bg-violet-500/15 text-violet-600 dark:text-violet-400" },
   error: { label: "Error", icon: AlertTriangle, bar: "border-l-destructive", chip: "bg-destructive/15 text-destructive" },
-  pass: { label: `Bono ${IGNORED_IMPORT_FEE} € · no se importa`, icon: Ban, bar: "border-l-muted-foreground/40", chip: "bg-muted text-muted-foreground", muted: true },
+  pass: { label: `${IGNORED_IMPORT_FEE} € · no se importa`, icon: Ban, bar: "border-l-muted-foreground/40", chip: "bg-muted text-muted-foreground", muted: true },
   applied: { label: "Ya registrado", icon: CheckCheck, bar: "border-l-muted-foreground/40", chip: "bg-muted text-muted-foreground", muted: true },
   excluded: { label: "Excluida", icon: Ban, bar: "border-l-muted-foreground/40", chip: "bg-muted text-muted-foreground", muted: true },
   stale: { label: "Sin comprobar", icon: CircleDashed, bar: "border-l-muted-foreground border-dashed", chip: "bg-muted text-foreground" },
@@ -76,7 +76,7 @@ function StateBadge({ state, short }: { state: RowState; short?: boolean }) {
       data-state={state}
     >
       <Icon className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-      {short && state === "pass" ? "Bono" : s.label}
+      {short && state === "pass" ? `${IGNORED_IMPORT_FEE} €` : s.label}
     </span>
   );
 }
@@ -123,7 +123,7 @@ function AmountSelect({ row, disabled, onChange, className }: { row: ReviewRow; 
       <NativeSelectOption value="">—</NativeSelectOption>
       {REVIEW_AMOUNTS.map((a) => (
         <NativeSelectOption key={a} value={a}>
-          {a === IGNORED_IMPORT_FEE ? `${a} € (bono)` : `${a} €`}
+          {a === BONO_FEE ? `${a} € (bono)` : a === IGNORED_IMPORT_FEE ? `${a} € (no se importa)` : `${a} €`}
         </NativeSelectOption>
       ))}
     </NativeSelect>
@@ -145,7 +145,7 @@ function RowExtras({ row, evaluation, disabled, onChange }: { row: ReviewRow; ev
           <NativeSelectOption value="">— ¿Cuál de ellos? —</NativeSelectOption>
           {evaluation.homonyms.map((m) => (
             <NativeSelectOption key={m.id} value={m.id}>
-              {m.full_name} · vence {formatDate(m.expires_at)}
+              {m.full_name} · {m.expires_at ? `vence ${formatDate(m.expires_at)}` : "bono"}
             </NativeSelectOption>
           ))}
         </NativeSelect>
@@ -234,6 +234,7 @@ export function ReviewList({ rows, evaluations, dirty, visible, disabled, onChan
                 <span className="block truncate text-xs text-muted-foreground">
                   {shortDate(row.paid_at)}
                   {e.expires_at && state !== "stale" && !s.muted && <> → vence {shortDate(e.expires_at)}</>}
+                  {row.amount === BONO_FEE && state !== "stale" && !s.muted && <> · bono</>}
                   {s.muted && <> · {s.label}</>}
                   {firstNote && !s.muted && (
                     <>

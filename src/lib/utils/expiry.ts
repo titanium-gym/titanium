@@ -2,12 +2,13 @@ import { differenceInDays, isValid, parseISO, startOfDay } from "date-fns";
 import { EXPIRY_WARNING_DAYS } from "@/lib/constants";
 import { todayISO } from "@/lib/utils/date";
 
-export type ExpiryStatus = "active" | "expiring-soon" | "expired" | "unknown";
+export type ExpiryStatus = "active" | "expiring-soon" | "expired" | "bono" | "unknown";
 
 export function getExpiryStatus(
-  expiresAt: string,
+  expiresAt: string | null,
   warningDays = EXPIRY_WARNING_DAYS
 ): ExpiryStatus {
+  if (expiresAt === null) return "bono";
   if (!expiresAt || !isValid(parseISO(expiresAt))) return "unknown";
   const today = startOfDay(parseISO(todayISO()));
   const expiry = startOfDay(parseISO(expiresAt));

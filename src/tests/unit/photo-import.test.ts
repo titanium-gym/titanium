@@ -130,7 +130,7 @@ describe("evaluateRow", () => {
     const manual = [{ id: 5, full_name: "Luis Pérez", fee_amount: 35, paid_at: "2026-12-05", expires_at: "2027-01-05" }];
     expect(evalOne({ full_name: "Luis Pérez" }, manual)).toMatchObject({
       outcome: "applied",
-      warnings: ["Ya registrado con cuota de 35 €"],
+      warnings: ["Ya registrado con importe de 35 €"],
     });
   });
 
@@ -149,6 +149,64 @@ describe("evaluateRow", () => {
 
   it("never imports 10 € pass lines", () => {
     expect(evalOne({ full_name: "Pedro", fee_amount: 10, paid_at: null })).toMatchObject({ outcome: "pass" });
+  });
+
+  describe("from 2027 on", () => {
+    const luis = { id: 5, full_name: "Luis Pérez", fee_amount: 30, paid_at: "2026-12-05", expires_at: "2027-01-05" };
+
+    it("expects the new fee without warning, and rejects the old one", () => {
+      expect(evalOne({ full_name: "Luis Pérez", fee_amount: 35, paid_at: "2027-01-05" }, [luis])).toMatchObject({
+        outcome: "renew",
+        warnings: ["Fecha futura"],
+      });
+      expect(evalOne({ full_name: "Luis Pérez", fee_amount: 40, paid_at: "2027-01-05" }, [luis]).warnings).toContain(
+        "Cuota cambia 30 → 40 €"
+      );
+      expect(evalOne({ full_name: "Luis Pérez", fee_amount: 30, paid_at: "2027-01-05" }, [luis])).toMatchObject({
+        outcome: "error",
+        errors: ["La cuota en esa fecha es de 35 o 40 €"],
+      });
+    });
+
+    it("still takes the old fee for a payment made in 2026", () => {
+      expect(evalOne({ full_name: "Nuevo", fee_amount: 30, paid_at: "2026-12-31" })).toMatchObject({ outcome: "create" });
+      expect(evalOne({ full_name: "Nuevo", fee_amount: 40, paid_at: "2026-12-31" })).toMatchObject({ outcome: "error" });
+    });
+  });
+
+  describe("bono", () => {
+    const bono = { id: 5, full_name: "Luis Pérez", fee_amount: 20, paid_at: "2026-12-01", expires_at: null };
+    const line = { full_name: "Luis Pérez", fee_amount: 20 };
+
+    it("creates a member with no expiry", () => {
+      expect(evalOne({ full_name: "Nuevo", fee_amount: 20 })).toMatchObject({ outcome: "create", expires_at: "" });
+    });
+
+    it("is refused while the monthly fee is running, up to its last day", () => {
+      const paid = { ...bono, fee_amount: 30, paid_at: "2026-11-05", expires_at: "2026-12-05" };
+      expect(evalOne(line, [paid])).toMatchObject({
+        outcome: "error",
+        errors: ["Tiene la cuota en vigor hasta el 05/12/2026: no puede pasar a bono"],
+      });
+      expect(evalOne(line, [{ ...paid, expires_at: "2026-12-04" }])).toMatchObject({
+        outcome: "renew",
+        warnings: ["Pasa de cuota a bono"],
+      });
+    });
+
+    it("another bono days later is a new payment, not a correction", () => {
+      expect(evalOne(line, [bono])).toMatchObject({ outcome: "renew", expires_at: "", warnings: ["Otro bono desde el 01/12/2026"] });
+      expect(evalOne({ ...line, paid_at: "2026-12-01" }, [bono])).toMatchObject({ outcome: "applied" });
+      expect(evalOne({ ...line, paid_at: "2026-11-28" }, [bono])).toMatchObject({ outcome: "error" });
+    });
+
+    it("a monthly fee after a bono starts a month", () => {
+      expect(evalOne({ full_name: "Luis Pérez" }, [bono])).toMatchObject({
+        outcome: "renew",
+        expires_at: "2027-01-05",
+        warnings: ["Pasa de bono a cuota"],
+      });
+    });
   });
 
   it("reports what is missing", () => {
@@ -270,7 +328,7 @@ describe("POST /api/members/import/extract", () => {
   it("returns sanitised rows from the model output", async () => {
     const rows = [
       { full_name: " Ana Martín ", fee_amount: 35, paid_at: "2026-12-05", raw_text: "Ana 35 5/12", notes: "", uncertain: false },
-      { full_name: "Pepe", fee_amount: 40, paid_at: "5 dic", raw_text: "Pepe 40", notes: null, uncertain: false },
+      { full_name: "Pepe", fee_amount: 45, paid_at: "5 dic", raw_text: "Pepe 45", notes: null, uncertain: false },
       { full_name: "Bono Uno", fee_amount: 10, paid_at: "2026-12-05", raw_text: "Bono Uno 10", notes: null, uncertain: false },
     ];
     fetchMock.mockResolvedValue(claudeReply(JSON.stringify({ rows })));
@@ -280,7 +338,7 @@ describe("POST /api/members/import/extract", () => {
     const body = await res.json();
     expect(body.rows).toEqual([
       { full_name: "Ana Martín", fee_amount: 35, paid_at: "2026-12-05", raw_text: "Ana 35 5/12", notes: null, uncertain: false },
-      { full_name: "Pepe", fee_amount: null, paid_at: null, raw_text: "Pepe 40", notes: null, uncertain: true },
+      { full_name: "Pepe", fee_amount: null, paid_at: null, raw_text: "Pepe 45", notes: null, uncertain: true },
       { full_name: "Bono Uno", fee_amount: 10, paid_at: "2026-12-05", raw_text: "Bono Uno 10", notes: null, uncertain: false },
     ]);
 
@@ -381,7 +439,9 @@ describe("POST /api/members/import", () => {
           select: () => b,
           insert: (rows: Row[]) => ((op = { kind: "insert", rows }), b),
           update: (values: Row) => ((op = { kind: "update", values }), b),
-          eq: (c: string, v: unknown) => (filters.push((r) => r[c] === v), b),
+          eq: (c: string, v: unknown) => (filters.push((r) => v !== null && r[c] === v), b),
+          is: (c: string, v: null) => (filters.push((r) => r[c] === v), b),
+          // PostgREST "eq.null" never matches; is() is required.
           in: (c: string, vs: unknown[]) => (filters.push((r) => vs.includes(r[c])), b),
           order: () => b,
           limit: (n: number) => ((limit = n), b),
@@ -514,6 +574,28 @@ describe("POST /api/members/import", () => {
     failUpdates = true;
     const res2 = await post([renew]);
     expect(res2.status).toBe(500);
+  });
+
+  it("imports bonos once: new, repeated and from an expired fee", async () => {
+    db.members.push({ id: 4, full_name: "Eva Ruiz", fee_amount: 20, paid_at: "2026-12-01", expires_at: null });
+    const bono = { fee_amount: 20, paid_at: "2026-12-05", expires_at: null };
+    const rows = [
+      { ...create, ...bono },
+      { ...renew, ...bono },
+      { ...renew, ...bono, member_id: 4, seen: { paid_at: "2026-12-01", expires_at: null } },
+    ];
+    expect((await post(rows)).status).toBe(200);
+    expect(db.payments.filter((p) => p.fee_amount === 20 && p.expires_at === null)).toHaveLength(3);
+    const snapshot = JSON.stringify(db);
+    await post(rows);
+    expect(JSON.stringify(db)).toBe(snapshot);
+  });
+
+  it("rejects a bono for a running fee, or with an expiry", async () => {
+    const bono = { ...renew, member_id: 3, seen: correct.seen, fee_amount: 20, expires_at: null };
+    expect((await post([bono])).status).toBe(400);
+    expect((await post([{ ...create, fee_amount: 20 }])).status).toBe(400);
+    expect((await post([{ ...create, expires_at: null }])).status).toBe(400);
   });
 
   it("rejects the same member or the same new name twice", async () => {

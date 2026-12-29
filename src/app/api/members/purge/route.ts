@@ -9,6 +9,8 @@ function thresholdDate(days: number): string {
   return format(computeThreshold(days), "yyyy-MM-dd");
 }
 
+// Bonos have expires_at NULL, which never satisfies <=, so they are never purged.
+
 /** GET /api/members/purge?days=N — preview affected members */
 export async function GET(req: Request) {
   const session = await requireAuth();

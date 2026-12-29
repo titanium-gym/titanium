@@ -7,7 +7,7 @@ import { getExpiryStatus } from "@/lib/utils/expiry";
 import { formatDate, renewalExpiry, todayISO } from "@/lib/utils/date";
 import { escapeCsvCell } from "@/lib/utils/csv";
 import { getInitials, pickByName } from "@/lib/utils/avatar";
-import { PAGE_SIZE } from "@/lib/constants";
+import { BONO_FEE, PAGE_SIZE } from "@/lib/constants";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -34,7 +34,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 
-type StatusFilter = "all" | "active" | "expiring-soon" | "expired";
+type StatusFilter = "all" | "active" | "expiring-soon" | "expired" | "bono";
 type SortField = "full_name" | "expires_at" | "fee_amount" | "paid_at";
 type SortDir = "asc" | "desc";
 
@@ -53,8 +53,15 @@ function getAvatarColor(name: string): string {
   return pickByName(name, AVATAR_COLORS);
 }
 
-function StatusBadge({ expiresAt }: { expiresAt: string }) {
+function StatusBadge({ expiresAt }: { expiresAt: string | null }) {
   const status = getExpiryStatus(expiresAt);
+  if (status === "bono")
+    return (
+      <Badge className="bg-teal-500/15 text-teal-300 border-teal-500/25 text-[11px] font-semibold gap-1.5">
+        <span className="w-1.5 h-1.5 rounded-full bg-teal-300 shrink-0" />
+        Bono
+      </Badge>
+    );
   if (status === "expired")
     return (
       <Badge className="bg-primary/15 text-primary border-primary/25 text-[11px] font-semibold gap-1.5">
@@ -110,18 +117,22 @@ function SortableHead({
   );
 }
 
+const CSV_STATUS = {
+  expired: "Vencido",
+  "expiring-soon": "Vence pronto",
+  bono: "Bono",
+  active: "Activo",
+  unknown: "Activo",
+} as const;
+
 function exportCSV(members: Member[]) {
   const header = ["Nombre", "Cuota (€)", "Fecha pago", "Vencimiento", "Estado", "Notas"];
   const rows = members.map((m) => [
     m.full_name,
     Number(m.fee_amount).toFixed(2),
     m.paid_at,
-    m.expires_at,
-    getExpiryStatus(m.expires_at) === "expired"
-      ? "Vencido"
-      : getExpiryStatus(m.expires_at) === "expiring-soon"
-      ? "Vence pronto"
-      : "Activo",
+    m.expires_at ?? "",
+    CSV_STATUS[getExpiryStatus(m.expires_at)],
     m.notes ?? "",
   ]);
   const csv = [header, ...rows]
@@ -211,6 +222,10 @@ export function MembersTable({
       return matchesSearch && matchesStatus;
     });
     result.sort((a, b) => {
+      // Bonos have no expiry: last in either direction.
+      if (sortField === "expires_at" && (a.expires_at === null) !== (b.expires_at === null)) {
+        return a.expires_at === null ? 1 : -1;
+      }
       let va: string | number = a[sortField] ?? "";
       let vb: string | number = b[sortField] ?? "";
       if (sortField === "fee_amount") { va = Number(va); vb = Number(vb); }
@@ -250,9 +265,27 @@ export function MembersTable({
     });
   }
 
+  /** Another bono for someone who already has one: same endpoint as bulk renew, which always adds a payment. */
+  async function addBono(member: Member) {
+    const res = await fetch("/api/members/bulk-renew", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ ids: [String(member.id)] }),
+    });
+    if (!res.ok) { toast.error("Error al registrar el bono"); return; }
+    const { updated } = await res.json() as { updated: Member[] };
+    if (updated.length === 0) { toast.error("El socio ya no existe"); return; }
+    updated.forEach(handleUpdated);
+    toast.success(`Nuevo bono de ${BONO_FEE} € para ${member.full_name}`);
+  }
+
   async function handleRenew(member: Member) {
     setRenewingId(member.id);
     try {
+      if (member.expires_at === null) {
+        await addBono(member);
+        return;
+      }
       const today = todayISO();
       const newExpiry = renewalExpiry(member.expires_at, today);
       const res = await fetch(`/api/members/${member.id}`, {
@@ -396,7 +429,7 @@ export function MembersTable({
                       </div>
                       <div className="flex items-center gap-3 mt-0.5">
                         <p className="text-[11px] text-muted-foreground tabular-nums">
-                          Vence: {formatDate(member.expires_at)}
+                          {member.expires_at ? `Vence: ${formatDate(member.expires_at)}` : `Pagado: ${formatDate(member.paid_at)}`}
                         </p>
                         <span className="text-[11px] text-muted-foreground">·</span>
                         <p className="text-[11px] text-muted-foreground tabular-nums">
@@ -417,7 +450,7 @@ export function MembersTable({
                           size="sm"
                           onClick={() => handleRenew(member)}
                           disabled={renewingId === member.id}
-                          aria-label={`Renovar ${member.full_name}`}
+                          aria-label={member.expires_at ? `Renovar ${member.full_name}` : `Nuevo bono para ${member.full_name}`}
                           className="h-9 w-9 p-0 text-muted-foreground hover:text-green-400"
                         >
                           <RefreshCw className={`w-4 h-4 ${renewingId === member.id ? "animate-spin" : ""}`} />
@@ -496,7 +529,7 @@ export function MembersTable({
                           {formatDate(member.paid_at)}
                         </TableCell>
                         <TableCell className="text-foreground text-sm font-medium tabular-nums">
-                          {formatDate(member.expires_at)}
+                          {member.expires_at ? formatDate(member.expires_at) : "—"}
                         </TableCell>
                         <TableCell>
                           <StatusBadge expiresAt={member.expires_at} />
@@ -508,8 +541,8 @@ export function MembersTable({
                               size="sm"
                               onClick={() => handleRenew(member)}
                               disabled={renewingId === member.id}
-                              aria-label={`Renovar ${member.full_name}`}
-                              title={`Renovar → vence ${renewalExpiry(member.expires_at)}`}
+                              aria-label={member.expires_at ? `Renovar ${member.full_name}` : `Nuevo bono para ${member.full_name}`}
+                              title={member.expires_at ? `Renovar → vence ${renewalExpiry(member.expires_at)}` : `Registrar otro bono de ${BONO_FEE} €`}
                               className="h-7 w-7 p-0 text-muted-foreground hover:text-green-400"
                             >
                               <RefreshCw className={`w-3.5 h-3.5 ${renewingId === member.id ? "animate-spin" : ""}`} />
