@@ -133,6 +133,17 @@
   html {
     @apply font-sans;
   }
+  /* iOS only: the native date control ignores width and height, and overlaps
+     the field next to it. */
+  @supports (-webkit-touch-callout: none) {
+    input[type="date"] {
+      -webkit-appearance: none;
+      appearance: none;
+    }
+    input[type="date"]::-webkit-date-and-time-value {
+      text-align: left;
+    }
+  }
 }
 
 @keyframes glow-pulse {

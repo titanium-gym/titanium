@@ -263,7 +263,7 @@ export function ReviewList({ rows, evaluations, dirty, visible, disabled, onChan
                   aria-label="Nombre y apellidos"
                   disabled={disabled}
                 />
-                <div className="mt-2 grid grid-cols-[1.4fr_1fr] gap-2">
+                <div className="mt-2 grid grid-cols-[minmax(0,1.4fr)_minmax(0,1fr)] gap-2">
                   <Input
                     type="date"
                     value={row.paid_at}
