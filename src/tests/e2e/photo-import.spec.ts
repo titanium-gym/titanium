@@ -168,3 +168,34 @@ test.describe("Photo import · mobile", () => {
     await expect(page.getByRole("button", { name: "Importar 2" })).toBeEnabled();
   });
 });
+
+test.describe("Photo import · photo source", () => {
+  const open = async (page: Page) => {
+    await setupApiMocks(page);
+    await setupImportMocks(page);
+    await page.goto("/dashboard/socios");
+    await page.getByRole("button", { name: "Importar foto" }).click();
+  };
+
+  test.describe("phone", () => {
+    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+    for (const [name, camera] of [["Hacer foto", true], ["Elegir de la galería", false]] as const) {
+      test(`"${name}" opens the ${camera ? "camera" : "gallery"} and reads the photo`, async ({ page }) => {
+        await open(page);
+        const chooserPromise = page.waitForEvent("filechooser");
+        await page.getByRole("button", { name }).click();
+        const chooser = await chooserPromise;
+        expect(await chooser.element().getAttribute("capture")).toBe(camera ? "environment" : null);
+        await chooser.setFiles({ name: "notas.png", mimeType: "image/png", buffer: PNG });
+        await expect(page.getByRole("heading", { name: "Revisar importación" })).toBeVisible();
+      });
+    }
+  });
+
+  test("a computer only offers choosing a file", async ({ page }) => {
+    await open(page);
+    await expect(page.getByRole("button", { name: "Elegir foto" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Hacer foto" })).toBeHidden();
+  });
+});
