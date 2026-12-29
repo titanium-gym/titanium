@@ -177,25 +177,42 @@ test.describe("Photo import · photo source", () => {
     await page.getByRole("button", { name: "Importar foto" }).click();
   };
 
-  test.describe("phone", () => {
-    test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const upload = (page: Page) => page.getByRole("button", { name: "Subir foto" });
+  const phone = { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true };
 
-    for (const [name, camera] of [["Hacer foto", true], ["Elegir de la galería", false]] as const) {
-      test(`"${name}" opens the ${camera ? "camera" : "gallery"} and reads the photo`, async ({ page }) => {
+  // iPhones and computers show their own options, so nothing must force the camera.
+  for (const [device, use] of [
+    ["iPhone", { ...phone, userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Safari/604.1" }],
+    ["computer", {}],
+  ] as const) {
+    test.describe(device, () => {
+      test.use(use);
+      test("one button opens the system picker", async ({ page }) => {
         await open(page);
         const chooserPromise = page.waitForEvent("filechooser");
-        await page.getByRole("button", { name }).click();
+        await upload(page).click();
         const chooser = await chooserPromise;
-        expect(await chooser.element().getAttribute("capture")).toBe(camera ? "environment" : null);
+        expect(await chooser.element().getAttribute("capture")).toBeNull();
+        await chooser.setFiles({ name: "notas.png", mimeType: "image/png", buffer: PNG });
+        await expect(page.getByRole("heading", { name: "Revisar importación" })).toBeVisible();
+      });
+    });
+  }
+
+  test.describe("Android", () => {
+    test.use({ ...phone, userAgent: "Mozilla/5.0 (Linux; Android 15; Pixel 9) Chrome/140.0 Mobile Safari/537.36" });
+
+    for (const [name, capture] of [["Hacer foto", "environment"], ["Elegir de la galería", null]] as const) {
+      test(`the button offers "${name}"`, async ({ page }) => {
+        await open(page);
+        await upload(page).click();
+        const chooserPromise = page.waitForEvent("filechooser");
+        await page.getByRole("menuitem", { name }).click();
+        const chooser = await chooserPromise;
+        expect(await chooser.element().getAttribute("capture")).toBe(capture);
         await chooser.setFiles({ name: "notas.png", mimeType: "image/png", buffer: PNG });
         await expect(page.getByRole("heading", { name: "Revisar importación" })).toBeVisible();
       });
     }
-  });
-
-  test("a computer only offers choosing a file", async ({ page }) => {
-    await open(page);
-    await expect(page.getByRole("button", { name: "Elegir foto" })).toBeVisible();
-    await expect(page.getByRole("button", { name: "Hacer foto" })).toBeHidden();
   });
 });
