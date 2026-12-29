@@ -40,6 +40,19 @@ describe("memberSchema", () => {
     expect(result.success).toBe(false);
   });
 
+  it("applies the fees in force on the payment date", () => {
+    const ok = (fee_amount: number, paid_at: string) =>
+      memberSchema.safeParse({ ...valid, fee_amount, paid_at, expires_at: "2027-02-01" }).success;
+    expect([30, 35, 40].map((f) => ok(f, "2026-12-31"))).toEqual([true, true, false]);
+    expect([30, 35, 40].map((f) => ok(f, "2027-01-01"))).toEqual([false, true, true]);
+  });
+
+  it("a bono has no expiry, and only a bono", () => {
+    expect(memberSchema.safeParse({ ...valid, fee_amount: 20, expires_at: null }).success).toBe(true);
+    expect(memberSchema.safeParse({ ...valid, fee_amount: 20 }).success).toBe(false);
+    expect(memberSchema.safeParse({ ...valid, expires_at: null }).success).toBe(false);
+  });
+
   it("requires paid_at", () => {
     const result = memberSchema.safeParse({ ...valid, paid_at: "" });
     expect(result.success).toBe(false);

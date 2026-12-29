@@ -3,6 +3,7 @@ import { getSupabaseClient } from "@/lib/supabase";
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { renewalExpiry, todayISO } from "@/lib/utils/date";
+import { convertFee, isBono } from "@/lib/utils/fees";
 
 const bulkRenewSchema = z.object({
   ids: z
@@ -33,10 +34,10 @@ export async function POST(req: Request) {
   const today = todayISO();
   const supabase = getSupabaseClient();
 
-  // Fetch current expires_at to preserve prepaid time
+  // Current expires_at preserves prepaid time; fee and paid_at give the tier
   const { data: members, error: fetchErr } = await supabase
     .from("members")
-    .select("id, expires_at")
+    .select("id, fee_amount, paid_at, expires_at")
     .in("id", ids);
 
   if (fetchErr) return NextResponse.json({ error: "Failed to fetch members" }, { status: 500 });
@@ -45,10 +46,12 @@ export async function POST(req: Request) {
 
   const updates = await Promise.all(
     targets.map((member) => {
-      const newExpiry = renewalExpiry(member.expires_at, today);
+      const fee_amount = convertFee(member.fee_amount, member.paid_at, today);
+      // Renewing a bono records another one: still no expiry.
+      const newExpiry = isBono(fee_amount) ? null : renewalExpiry(member.expires_at, today);
       return supabase
         .from("members")
-        .update({ paid_at: today, expires_at: newExpiry })
+        .update({ fee_amount, paid_at: today, expires_at: newExpiry })
         .eq("id", member.id)
         .select()
         .single();

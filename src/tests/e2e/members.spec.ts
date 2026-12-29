@@ -127,13 +127,13 @@ test.describe("Member API - Data Validation", () => {
     });
   });
 
-  test("member fee_amount is 30 or 35", async ({ page }) => {
+  test("member fee_amount is a known fee", async ({ page }) => {
     await setupApiMocks(page);
     const res = await page.request.get("/api/members");
     const data = await res.json() as Array<Record<string, unknown>>;
 
     data.forEach((member) => {
-      expect([30, 35]).toContain(member.fee_amount);
+      expect([20, 30, 35, 40]).toContain(member.fee_amount);
     });
   });
 
@@ -144,7 +144,9 @@ test.describe("Member API - Data Validation", () => {
 
     data.forEach((member) => {
       expect(String(member.paid_at)).toMatch(/\d{4}-\d{2}-\d{2}/);
-      expect(String(member.expires_at)).toMatch(/\d{4}-\d{2}-\d{2}/);
+      // Only a bono has no expiry
+      if (member.fee_amount === 20) expect(member.expires_at).toBeNull();
+      else expect(String(member.expires_at)).toMatch(/\d{4}-\d{2}-\d{2}/);
     });
   });
 });

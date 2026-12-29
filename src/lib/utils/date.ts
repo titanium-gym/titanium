@@ -26,11 +26,17 @@ export function nextMonthSameDay(dateStr: string): string {
 }
 
 /** New expiry after a renewal: extends from MAX(expires_at, today) to preserve prepaid time. */
-export function renewalExpiry(expiresAt: string, today: string = todayISO()): string {
-  return nextMonthSameDay(expiresAt > today ? expiresAt : today);
+export function renewalExpiry(expiresAt: string | null, today: string = todayISO()): string {
+  return nextMonthSameDay(expiresAt !== null && expiresAt > today ? expiresAt : today);
 }
 
-type PaymentDates = { paid_at: string; expires_at: string };
+/** expires_at is null for a bono. */
+type PaymentDates = { paid_at: string; expires_at: string | null };
+
+/** One of the two is a bono and the other a monthly fee. */
+function changesKind(before: PaymentDates, after: PaymentDates): boolean {
+  return (before.expires_at === null) !== (after.expires_at === null);
+}
 
 /**
  * An imported payment this close to the member's last one is the same payment
@@ -49,7 +55,7 @@ export function isImportCorrection(lastPaidAt: string, paidAt: string): boolean 
  * expiry (paid + 1 month) moves with the date; one that carried prepaid days
  * did not come from the paid date, so it is kept.
  */
-export function correctionExpiry(member: PaymentDates, paidAt: string): string {
+export function correctionExpiry(member: { paid_at: string; expires_at: string }, paidAt: string): string {
   return member.expires_at === nextMonthSameDay(member.paid_at)
     ? nextMonthSameDay(paidAt)
     : member.expires_at;
@@ -58,20 +64,24 @@ export function correctionExpiry(member: PaymentDates, paidAt: string): string {
 /**
  * A changed paid_at fixes a mistyped date, rather than recording a renewal, when
  * the date barely moves and the expiry does not gain a month. Anything else
- * counts as a new payment, so a real renewal is never overwritten.
+ * counts as a new payment, so a real renewal is never overwritten. Switching
+ * between bono and monthly fee is only a fix when the date stays the same.
  */
 export function isPaymentDateCorrection(before: PaymentDates, after: PaymentDates): boolean {
+  if (changesKind(before, after)) return before.paid_at === after.paid_at;
   const paidShift = Math.abs(differenceInDays(parseISO(after.paid_at), parseISO(before.paid_at)));
+  if (before.expires_at === null || after.expires_at === null) return paidShift < 15;
   const expiryGain = differenceInDays(parseISO(after.expires_at), parseISO(before.expires_at));
   return paidShift < 15 && expiryGain < 28;
 }
 
 /**
- * Whether an edit touches the payment history: paid_at changed, or the expiry
- * gained a month on the same paid_at (a second renewal on the same day).
+ * Whether an edit touches the payment history: paid_at changed, the payment
+ * became a bono or stopped being one, or the expiry gained a month on the same
+ * paid_at (a second renewal on the same day).
  */
 export function affectsPaymentHistory(before: PaymentDates, after: PaymentDates): boolean {
-  return before.paid_at !== after.paid_at || !isPaymentDateCorrection(before, after);
+  return before.paid_at !== after.paid_at || changesKind(before, after) || !isPaymentDateCorrection(before, after);
 }
 
 export function formatDate(dateStr: string): string {

@@ -1,5 +1,6 @@
 import { getSupabaseClient } from "@/lib/supabase";
 import { currentMonthRange } from "@/lib/utils/date";
+import { isBono } from "@/lib/utils/fees";
 
 /** This month's payments: the single source for every "income this month" figure. */
 export async function getCurrentMonthIncome() {
@@ -13,7 +14,8 @@ export async function getCurrentMonthIncome() {
   const payments = data ?? [];
   return {
     income: payments.reduce((sum, p) => sum + Number(p.fee_amount), 0),
-    count: payments.length,
+    /** Monthly fees paid; bonos add income but are not renewals. */
+    count: payments.filter((p) => !isBono(p.fee_amount)).length,
     error,
   };
 }

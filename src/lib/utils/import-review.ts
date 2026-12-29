@@ -1,6 +1,6 @@
 import type { ExtractedRow, ImportRow } from "@/lib/schemas/import";
 import { importRowSchema } from "@/lib/schemas/import";
-import { FEE_TIERS, IGNORED_IMPORT_FEE, type FeeTier } from "@/lib/constants";
+import { FEE_AMOUNTS, IGNORED_IMPORT_FEE, type FeeAmount } from "@/lib/constants";
 import { differenceInDays, parseISO } from "date-fns";
 import {
   correctionExpiry,
@@ -9,6 +9,7 @@ import {
   nextMonthSameDay,
   renewalExpiry,
 } from "@/lib/utils/date";
+import { convertFee, feeError, hasFeeRunning, isBono } from "@/lib/utils/fees";
 import { findNameMatches, normalizeName } from "@/lib/utils/name-match";
 
 export interface MemberRef {
@@ -16,11 +17,11 @@ export interface MemberRef {
   full_name: string;
   fee_amount: number;
   paid_at: string;
-  expires_at: string;
+  expires_at: string | null;
 }
 
-/** Amounts the reviewer can pick: the fee tiers plus the 10 € pass, which is never imported. */
-export const REVIEW_AMOUNTS = [...FEE_TIERS, IGNORED_IMPORT_FEE] as const;
+/** Amounts the reviewer can pick: every fee and the bono, plus the old 10 € pass, which is never imported. */
+export const REVIEW_AMOUNTS = [...FEE_AMOUNTS, IGNORED_IMPORT_FEE] as const;
 export type ReviewAmount = (typeof REVIEW_AMOUNTS)[number];
 
 /** One line of the photo as the reviewer edits it: only what the notes contain. */
@@ -56,6 +57,7 @@ export interface Evaluation {
   homonyms: MemberRef[];
   /** The date is close enough to the last payment that it may be a correction. */
   canBeNewPayment: boolean;
+  /** Empty when there is none: errors, ignored lines and bonos. */
   expires_at: string;
   errors: string[];
   warnings: string[];
@@ -70,8 +72,8 @@ function asAmount(value: number | null | undefined): ReviewAmount | null {
   return (REVIEW_AMOUNTS as readonly number[]).includes(value ?? NaN) ? (value as ReviewAmount) : null;
 }
 
-function isFee(amount: ReviewAmount | null): amount is FeeTier {
-  return amount !== null && (FEE_TIERS as readonly number[]).includes(amount);
+function isFee(amount: ReviewAmount | null): amount is FeeAmount {
+  return amount !== null && (FEE_AMOUNTS as readonly number[]).includes(amount);
 }
 
 export function toReviewRows(extracted: ExtractedRow[]): ReviewRow[] {
@@ -123,9 +125,14 @@ export function evaluateRow(
   if (!name) errors.push("Falta el nombre");
   if (!row.paid_at) errors.push("Falta la fecha");
   if (!isFee(row.amount)) errors.push("Falta el importe");
+  else if (row.paid_at) {
+    const invalid = feeError(row.amount, row.paid_at);
+    if (invalid) errors.push(invalid);
+  }
   if (homonyms.length > 0 && !member) errors.push("Hay varios socios con este nombre: elige uno");
   if (row.paid_at) warnings.push(...dateWarnings(row.paid_at, today));
-  if (errors.length > 0) return { ...base, outcome: "error" };
+  if (errors.length > 0 || !isFee(row.amount)) return { ...base, outcome: "error" };
+  const bono = isBono(row.amount);
 
   if (!member) {
     const similar = matches.filter((m) => m.kind === "partial").map((m) => m.member.full_name);
@@ -134,27 +141,43 @@ export function evaluateRow(
       const more = similar.length - SIMILAR_SHOWN;
       warnings.push(`Parecido a: ${shown}${more > 0 ? ` y ${more} más` : ""}`);
     }
-    return { ...base, outcome: "create", expires_at: nextMonthSameDay(row.paid_at) };
+    return { ...base, outcome: "create", expires_at: bono ? "" : nextMonthSameDay(row.paid_at) };
   }
 
   if (member.paid_at === row.paid_at) {
-    if (member.fee_amount !== row.amount) warnings.push(`Ya registrado con cuota de ${member.fee_amount} €`);
-    return { ...base, outcome: "applied", expires_at: member.expires_at };
+    if (member.fee_amount !== row.amount) warnings.push(`Ya registrado con importe de ${member.fee_amount} €`);
+    return { ...base, outcome: "applied", expires_at: member.expires_at ?? "" };
   }
 
-  if (member.fee_amount !== row.amount) {
-    warnings.push(`Cuota cambia ${member.fee_amount} → ${row.amount} €`);
+  if (bono && member.expires_at && hasFeeRunning(member.expires_at, row.paid_at)) {
+    errors.push(`Tiene la cuota en vigor hasta el ${formatDate(member.expires_at)}: no puede pasar a bono`);
+    return { ...base, outcome: "error" };
   }
-  const close = isImportCorrection(member.paid_at, row.paid_at);
+
   // Only a later date can be a second payment: an earlier one would move paid_at back.
   const later = row.paid_at > member.paid_at;
-  if (close && !(later && row.newPayment)) {
+  const close = isImportCorrection(member.paid_at, row.paid_at);
+
+  // Several bonos in a month are normal, so one is never taken for a correction.
+  if (later && (bono || member.expires_at === null)) {
+    if (!bono) warnings.push("Pasa de bono a cuota");
+    else if (member.expires_at !== null) warnings.push("Pasa de cuota a bono");
+    else if (close) warnings.push(`Otro bono desde el ${formatDate(member.paid_at)}`);
+    return { ...base, outcome: "renew", expires_at: bono ? "" : renewalExpiry(member.expires_at, row.paid_at) };
+  }
+
+  // The 2027 rise on its own is expected; only a change of tier is worth a warning.
+  const expectedFee = convertFee(member.fee_amount, member.paid_at, row.paid_at);
+  if (member.expires_at !== null && expectedFee !== row.amount) {
+    warnings.push(`Cuota cambia ${member.fee_amount} → ${row.amount} €`);
+  }
+  if (member.expires_at !== null && close && !(later && row.newPayment)) {
     warnings.push(`Corrige el pago del ${formatDate(member.paid_at)}`);
     return {
       ...base,
       outcome: "correct",
       canBeNewPayment: later,
-      expires_at: correctionExpiry(member, row.paid_at),
+      expires_at: correctionExpiry({ paid_at: member.paid_at, expires_at: member.expires_at }, row.paid_at),
     };
   }
   if (!later) {
@@ -212,7 +235,7 @@ export function toImportPayload(rows: readonly ReviewRow[], evaluations: readonl
   return rows.flatMap((row, i) => {
     const e = evaluations[i];
     if (!isImportable(row, e)) return [];
-    const common = { fee_amount: row.amount, paid_at: row.paid_at, expires_at: e.expires_at };
+    const common = { fee_amount: row.amount, paid_at: row.paid_at, expires_at: e.expires_at || null };
     const payload =
       e.outcome === "create"
         ? { action: "create", full_name: row.full_name.trim(), notes: "", ...common }

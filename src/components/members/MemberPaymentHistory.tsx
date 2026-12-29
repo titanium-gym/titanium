@@ -71,7 +71,7 @@ export function MemberPaymentHistory({ memberId }: MemberPaymentHistoryProps) {
                   {formatDate(p.paid_at)}
                 </p>
                 <p className="text-[11px] text-muted-foreground">
-                  Vence: {formatDate(p.expires_at)}
+                  {p.expires_at ? `Vence: ${formatDate(p.expires_at)}` : "Bono, sin vencimiento"}
                 </p>
               </div>
               <Badge

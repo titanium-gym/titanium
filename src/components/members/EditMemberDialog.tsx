@@ -5,6 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { memberSchema, MemberInput } from "@/lib/schemas/member";
 import type { Member } from "@/lib/supabase";
+import type { FeeAmount } from "@/lib/constants";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -37,7 +38,7 @@ export function EditMemberDialog({
     mode: "onBlur",
     defaultValues: {
       full_name: member.full_name,
-      fee_amount: Number(member.fee_amount) as 30 | 35,
+      fee_amount: Number(member.fee_amount) as FeeAmount,
       paid_at: member.paid_at,
       expires_at: member.expires_at,
       notes: member.notes ?? "",
@@ -51,7 +52,7 @@ export function EditMemberDialog({
   useEffect(() => {
     form.reset({
       full_name,
-      fee_amount: Number(fee_amount) as 30 | 35,
+      fee_amount: Number(fee_amount) as FeeAmount,
       paid_at,
       expires_at,
       notes: notes ?? "",
@@ -106,7 +107,7 @@ export function EditMemberDialog({
         </DialogHeader>
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-            <MemberFormFields form={form} autoExpiry={false} />
+            <MemberFormFields form={form} autoExpiry={false} member={member} />
             <MemberPaymentHistory memberId={member.id} />
             <div className="flex justify-end gap-2 pt-2">
               <Button type="button" variant="outline" onClick={() => setOpen(false)}>

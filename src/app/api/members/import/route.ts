@@ -106,16 +106,19 @@ export async function POST(req: Request) {
 
       // Conditional on the state checked above, so a change in between is not overwritten.
       const results = await Promise.all(
-        pending.map(({ row }) =>
-          supabase
+        pending.map(({ row }) => {
+          const update = supabase
             .from("members")
             .update({ fee_amount: row.fee_amount, paid_at: row.paid_at, expires_at: row.expires_at })
             .eq("id", row.member_id)
-            .eq("paid_at", row.seen.paid_at)
-            .eq("expires_at", row.seen.expires_at)
-            .select()
-            .maybeSingle()
-        )
+            .eq("paid_at", row.seen.paid_at);
+          // SQL "= NULL" matches nothing: a bono needs IS NULL.
+          const unchanged =
+            row.seen.expires_at === null
+              ? update.is("expires_at", null)
+              : update.eq("expires_at", row.seen.expires_at);
+          return unchanged.select().maybeSingle();
+        })
       );
       results.forEach((res, i) => {
         const { row, index } = pending[i];

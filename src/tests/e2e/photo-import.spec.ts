@@ -1,5 +1,5 @@
 import { test, expect, type Page } from "@playwright/test";
-import { mockExtractedRows, setupApiMocks, setupImportMocks } from "./fixtures/setup-mocks";
+import { HIGH_FEE, LOW_FEE, mockExtractedRows, setupApiMocks, setupImportMocks } from "./fixtures/setup-mocks";
 
 // 1x1 PNG: enough for the browser to decode and re-encode before upload.
 const PNG = Buffer.from(
@@ -40,7 +40,7 @@ test.describe("Photo import · desktop", () => {
   test("edits need Comprobar before importing, then confirm saves", async ({ page }) => {
     await upload(page);
     const rows = page.getByTestId("import-row");
-    await rows.nth(1).getByLabel("Importe").selectOption("35");
+    await rows.nth(1).getByLabel("Importe").selectOption(String(HIGH_FEE));
 
     await expect(state(rows.nth(1))).toHaveAttribute("data-state", "stale");
     await expect(page.getByTestId("import-summary")).toContainText("pulsa Comprobar");
@@ -58,11 +58,11 @@ test.describe("Photo import · desktop", () => {
       expect.objectContaining({
         action: "renew",
         member_id: 3,
-        fee_amount: 30,
+        fee_amount: LOW_FEE,
         correction: false,
         seen: expect.objectContaining({ paid_at: expect.any(String), expires_at: expect.any(String) }),
       }),
-      expect.objectContaining({ action: "create", full_name: "Laura Nueva", fee_amount: 35 }),
+      expect.objectContaining({ action: "create", full_name: "Laura Nueva", fee_amount: HIGH_FEE }),
     ]);
 
     await expect(page.getByText("Importación completada: 1 alta, 1 renovación")).toBeVisible();
@@ -99,7 +99,7 @@ test.describe("Photo import · desktop", () => {
 
     await upload(page);
     const rows = page.getByTestId("import-row");
-    await rows.nth(1).getByLabel("Importe").selectOption("35");
+    await rows.nth(1).getByLabel("Importe").selectOption(String(HIGH_FEE));
     await page.getByRole("button", { name: "Comprobar", exact: true }).click();
     await expect(state(rows.nth(1))).toHaveAttribute("data-state", "create");
     await page.getByRole("button", { name: "Importar 2" }).click();
@@ -122,6 +122,19 @@ test.describe("Photo import · desktop", () => {
     await upload(page);
     await expect(state(page.getByTestId("import-row").nth(1))).toHaveAttribute("data-state", "pass");
     await expect(page.getByRole("button", { name: "Importar 1" })).toBeEnabled();
+  });
+
+  test("a 20 € line is imported as a bono with no expiry", async ({ page }) => {
+    await page.unroute("**/api/members/import/extract");
+    await setupImportMocks(page, [{ ...mockExtractedRows[1], full_name: "Eva Bono", fee_amount: 20, uncertain: false }]);
+    await upload(page);
+    await expect(state(page.getByTestId("import-row").first())).toHaveAttribute("data-state", "create");
+    await page.getByRole("button", { name: "Importar 1" }).click();
+    const request = page.waitForRequest((r) => r.url().endsWith("/api/members/import") && r.method() === "POST");
+    await page.getByRole("button", { name: "Confirmar" }).click();
+    expect((await request).postDataJSON().rows).toEqual([
+      expect.objectContaining({ action: "create", fee_amount: 20, expires_at: null }),
+    ]);
   });
 
   test("filters show only the lines to review", async ({ page }) => {
@@ -149,7 +162,7 @@ test.describe("Photo import · mobile", () => {
     await expect(rows.nth(1).getByLabel("Importe")).toHaveCount(0);
 
     await rows.nth(1).getByRole("button", { expanded: false }).click();
-    await rows.nth(1).getByLabel("Importe").selectOption("30");
+    await rows.nth(1).getByLabel("Importe").selectOption(String(LOW_FEE));
     await page.getByRole("button", { name: "Comprobar", exact: true }).click();
     await expect(state(rows.nth(1))).toHaveAttribute("data-state", "create");
     await expect(page.getByRole("button", { name: "Importar 2" })).toBeEnabled();

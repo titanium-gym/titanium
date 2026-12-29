@@ -1,13 +1,12 @@
 import { z } from "zod";
 import type { Member } from "@/lib/supabase";
-import { FEE_TIERS } from "@/lib/constants";
+import { FEE_AMOUNTS } from "@/lib/constants";
+import { checkFeeAndDates } from "@/lib/schemas/member";
+import { hasFeeRunning, isBono } from "@/lib/utils/fees";
 
 const ISO_DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const isoDate = z.string().regex(ISO_DATE_RE, "Formato de fecha inválido (yyyy-MM-dd)");
-const feeAmount = z.union(
-  FEE_TIERS.map((t) => z.literal(t)) as [z.ZodLiteral<30>, z.ZodLiteral<35>],
-  { error: "La cuota debe ser 30 o 35" }
-);
+const feeAmount = z.literal(FEE_AMOUNTS, { error: "Importe no válido" });
 
 /** Max rows accepted from one photo / one confirmed import. */
 export const MAX_IMPORT_ROWS = 200;
@@ -32,7 +31,7 @@ const createRow = z.object({
   full_name: z.string().trim().min(1, "El nombre es obligatorio").max(200),
   fee_amount: feeAmount,
   paid_at: isoDate,
-  expires_at: isoDate,
+  expires_at: isoDate.nullable(),
   notes: z.string().max(500).optional().or(z.literal("")),
 });
 
@@ -42,17 +41,19 @@ const renewRow = z.object({
   /** Amends the member's last payment (same payment recorded twice) instead of adding one. */
   correction: z.boolean().default(false),
   /** Member state the reviewer checked against; the server refuses the row if it changed since. */
-  seen: z.object({ paid_at: isoDate, expires_at: isoDate }),
+  seen: z.object({ paid_at: isoDate, expires_at: isoDate.nullable() }),
   fee_amount: feeAmount,
   paid_at: isoDate,
-  expires_at: isoDate,
+  expires_at: isoDate.nullable(),
 });
 
 export const importRowSchema = z
   .discriminatedUnion("action", [createRow, renewRow])
-  .refine((r) => r.expires_at >= r.paid_at, {
-    message: "La fecha de vencimiento debe ser igual o posterior a la fecha de pago",
-    path: ["expires_at"],
+  .superRefine(checkFeeAndDates)
+  // `seen` is compared with the stored member before saving, so it can be trusted here.
+  .refine((r) => r.action !== "renew" || !isBono(r.fee_amount) || !hasFeeRunning(r.seen.expires_at, r.paid_at), {
+    message: "Tiene la cuota en vigor: no puede pasar a bono",
+    path: ["fee_amount"],
   })
   // A renewal never moves the last payment back; only a correction changes it to an earlier date.
   .refine((r) => r.action !== "renew" || r.correction || r.paid_at > r.seen.paid_at, {

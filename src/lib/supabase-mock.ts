@@ -1,5 +1,7 @@
 import { createClient } from "@supabase/supabase-js";
 import type { Member } from "./supabase";
+import { BONO_FEE } from "./constants";
+import { feeTiersFor } from "./utils/fees";
 
 function offsetDate(days: number): string {
   const d = new Date();
@@ -29,14 +31,21 @@ const mockData: Member[] = Array.from({ length: 50 }, (_, i) => {
   return {
     id: i + 1,
     full_name: `Socio ${String(i + 1).padStart(3, "0")}`,
-    fee_amount: i % 2 === 0 ? 30 : 35,
+    // The last member has a bono
+    fee_amount: i === 49 ? BONO_FEE : feeTiersFor(paid_at)[i % 2],
     paid_at,
-    expires_at,
+    expires_at: i === 49 ? null : expires_at,
     notes: i % 5 === 0 ? "Nota de prueba" : null,
     created_at: new Date(2024, 0, 1).toISOString(),
     updated_at: new Date(2024, 0, 1).toISOString(),
   };
 });
+
+/** Like SQL, a comparison with NULL never matches. */
+function compare(row: Member, column: string, test: (value: string) => boolean): boolean {
+  const value = (row as Record<string, unknown>)[column];
+  return value !== null && value !== undefined && test(String(value));
+}
 
 /**
  * Chainable query builder that mimics the Supabase PostgREST client interface.
@@ -74,21 +83,21 @@ class MockQueryBuilder {
 
   lt(column: string, value: string): this {
     this._data = this._data.filter(
-      (m) => String((m as Record<string, unknown>)[column] ?? "") < value
+      (m) => compare(m, column, (v) => v < value)
     );
     return this;
   }
 
   gte(column: string, value: string): this {
     this._data = this._data.filter(
-      (m) => String((m as Record<string, unknown>)[column] ?? "") >= value
+      (m) => compare(m, column, (v) => v >= value)
     );
     return this;
   }
 
   lte(column: string, value: string): this {
     this._data = this._data.filter(
-      (m) => String((m as Record<string, unknown>)[column] ?? "") <= value
+      (m) => compare(m, column, (v) => v <= value)
     );
     return this;
   }
@@ -122,8 +131,11 @@ class MockQueryBuilder {
   order(col: string, opts?: { ascending?: boolean }): this {
     const ascending = opts?.ascending !== false;
     this._data = [...this._data].sort((a, b) => {
-      const va = String((a as Record<string, unknown>)[col] ?? "");
-      const vb = String((b as Record<string, unknown>)[col] ?? "");
+      const [ra, rb] = [(a as Record<string, unknown>)[col] ?? null, (b as Record<string, unknown>)[col] ?? null];
+      // Postgres default: NULLs last ascending, first descending
+      if ((ra === null) !== (rb === null)) return (ra === null) === ascending ? 1 : -1;
+      const va = String(ra ?? "");
+      const vb = String(rb ?? "");
       return ascending ? va.localeCompare(vb) : vb.localeCompare(va);
     });
     return this;
@@ -143,13 +155,15 @@ export function createMockSupabaseClient(): ReturnType<typeof createClient> {
     paid.setDate(paid.getDate() - daysAgo);
     const expires = new Date(paid);
     expires.setMonth(expires.getMonth() + 1);
+    const paid_at = paid.toISOString().split("T")[0];
     return {
       id: i + 1,
       // Payment 4 belongs to a deleted member
       member_id: i === 3 ? null : i + 1,
-      fee_amount: i % 2 === 0 ? 30 : 35,
-      paid_at: paid.toISOString().split("T")[0],
-      expires_at: expires.toISOString().split("T")[0],
+      // Payment 2 is a bono
+      fee_amount: i === 1 ? BONO_FEE : feeTiersFor(paid_at)[i % 2],
+      paid_at,
+      expires_at: i === 1 ? null : expires.toISOString().split("T")[0],
       created_at: paid.toISOString(),
       members: i === 3 ? null : { full_name: `Socio ${String(i + 1).padStart(3, "0")}` },
     };

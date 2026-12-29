@@ -61,13 +61,13 @@ test.describe("Dashboard - API Integration", () => {
 });
 
 test.describe("Dashboard - Data Validation", () => {
-  test("all member fees are 30 or 35", async ({ page }) => {
+  test("all member fees are known fees", async ({ page }) => {
     await setupApiMocks(page);
     const res = await page.request.get("/api/members");
     const data = await res.json() as Array<Record<string, unknown>>;
 
     data.forEach((member) => {
-      expect([30, 35]).toContain(member.fee_amount);
+      expect([20, 30, 35, 40]).toContain(member.fee_amount);
     });
   });
 
@@ -78,9 +78,10 @@ test.describe("Dashboard - Data Validation", () => {
 
     data.forEach((member) => {
       const paid = String(member.paid_at);
-      const expires = String(member.expires_at);
       expect(paid).toMatch(/\d{4}-\d{2}-\d{2}/);
-      expect(expires).toMatch(/\d{4}-\d{2}-\d{2}/);
+      // Only a bono has no expiry
+      if (member.fee_amount === 20) expect(member.expires_at).toBeNull();
+      else expect(String(member.expires_at)).toMatch(/\d{4}-\d{2}-\d{2}/);
     });
   });
 });

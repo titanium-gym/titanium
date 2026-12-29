@@ -45,6 +45,7 @@ Never use `page.request.*` for mutations, because it skips the route mocks. Use 
 ## Conventions
 
 - UI copy is Spanish; keep the domain wording (`socios`, `vencimiento`, `cuota`, `inicio`).
-- Fee tiers (`30`, `35`) are defined in `src/lib/constants.ts`, and also in the `members.fee_amount` SQL CHECK and the `z.ZodLiteral` tuple in `src/lib/schemas/member.ts`. Changing them also affects the form select, dashboard charts, and tests.
+- Fee tiers depend on `paid_at`: 30/35 € until 2026, 35/40 € from `FEE_CHANGE_DATE` on. Always go through `src/lib/utils/fees.ts` (`feeTiersFor()`, `convertFee()`), since 35 is the high tier before the change and the low one after it. Amounts are also in the SQL CHECKs of `members` and `payments` (migration 006) and in the dashboard chart.
+- A bono (20 €) is a member or payment with `expires_at` NULL. It counts as income but not as active, expired or renewal, is never purged, and cannot be given to a member whose monthly fee is still running.
 - Migrations are manual: run SQL in the Supabase SQL Editor (`supabase/migrations/`, in order). CI/CD applies nothing.
 - `src/tests/unit/project-structure.test.ts` asserts specific files and strings exist (e.g. `public_read_members` in the schema, `force-dynamic` in `src/app/page.tsx`), so moving or renaming those fails unit tests.
