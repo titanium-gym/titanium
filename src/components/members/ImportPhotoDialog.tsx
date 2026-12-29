@@ -2,7 +2,7 @@
 
 import { useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
-import { Camera, ChevronDown, Images, Loader2, ZoomIn, ZoomOut } from "lucide-react";
+import { Camera, ChevronDown, Images, Loader2, Upload, ZoomIn, ZoomOut } from "lucide-react";
 import type { Member } from "@/lib/supabase";
 import type { ExtractedRow, ImportConflict } from "@/lib/schemas/import";
 import { todayISO } from "@/lib/utils/date";
@@ -25,6 +25,12 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { ReviewList, ReviewTable, rowState, type RowState } from "./ImportReview";
 
 const MAX_SIDE = 2048;
@@ -107,6 +113,10 @@ export function ImportPhotoDialog({
   const [notice, setNotice] = useState<string | null>(null);
   const cameraInput = useRef<HTMLInputElement>(null);
   const galleryInput = useRef<HTMLInputElement>(null);
+
+  // Android opens only the gallery for an image input, with no camera option, so
+  // it gets our own menu. iPhones already show theirs. Only read once open: no SSR.
+  const needsSourceMenu = open && /Android/i.test(navigator.userAgent);
 
   const states = rows.map((r, i) => rowState(r, evaluations[i], dirty.has(r.key)));
   const count = (state: RowState) => states.filter((s) => s === state).length;
@@ -263,6 +273,13 @@ export function ImportPhotoDialog({
     </p>
   );
 
+  const uploadLabel = (
+    <>
+      <Upload className="w-4 h-4 mr-2" aria-hidden="true" />
+      Subir foto
+    </>
+  );
+
   const photo = preview && (
     <div className={cn("overflow-auto rounded-lg border bg-muted/30", isMobile ? "max-h-72" : "flex-1")}>
       {/* eslint-disable-next-line @next/next/no-img-element -- local data: URL */}
@@ -296,11 +313,10 @@ export function ImportPhotoDialog({
           <>
             <DialogHeader>
               <DialogTitle>Importar pagos desde una foto</DialogTitle>
-              <DialogDescription>Haz una foto de la hoja de pagos, bien iluminada y recta.</DialogDescription>
+              <DialogDescription>La hoja de pagos debe verse entera, bien iluminada y recta.</DialogDescription>
             </DialogHeader>
             <div className="flex flex-col items-center gap-4 py-6">
-              {/* Two inputs: with `capture` phones only open the camera, and without it
-                  recent Android versions only open the gallery. */}
+              {/* `capture` opens the camera directly; only used from the Android menu. */}
               <input
                 ref={cameraInput}
                 type="file"
@@ -330,18 +346,25 @@ export function ImportPhotoDialog({
                   <p className="text-xs text-muted-foreground">Puede tardar uno o dos minutos.</p>
                 </>
               ) : (
-                <div className="flex w-full max-w-xs flex-col gap-3">
-                  {/* Computers ignore `capture`, so the button is only for touch devices. */}
-                  <Button onClick={() => cameraInput.current?.click()} className="hidden h-12 pointer-coarse:inline-flex">
-                    <Camera className="w-4 h-4 mr-2" aria-hidden="true" />
-                    Hacer foto
-                  </Button>
-                  <Button onClick={() => galleryInput.current?.click()} variant="outline" className="h-12">
-                    <Images className="w-4 h-4 mr-2" aria-hidden="true" />
-                    <span className="hidden pointer-coarse:inline">Elegir de la galería</span>
-                    <span className="pointer-coarse:hidden">Elegir foto</span>
-                  </Button>
-                </div>
+                <DropdownMenu>
+                  {needsSourceMenu ? (
+                    <DropdownMenuTrigger render={<Button className="h-12 w-full max-w-xs">{uploadLabel}</Button>} />
+                  ) : (
+                    <Button className="h-12 w-full max-w-xs" onClick={() => galleryInput.current?.click()}>
+                      {uploadLabel}
+                    </Button>
+                  )}
+                  <DropdownMenuContent>
+                    <DropdownMenuItem className="h-11 text-base" onClick={() => cameraInput.current?.click()}>
+                      <Camera aria-hidden="true" />
+                      Hacer foto
+                    </DropdownMenuItem>
+                    <DropdownMenuItem className="h-11 text-base" onClick={() => galleryInput.current?.click()}>
+                      <Images aria-hidden="true" />
+                      Elegir de la galería
+                    </DropdownMenuItem>
+                  </DropdownMenuContent>
+                </DropdownMenu>
               )}
             </div>
           </>
